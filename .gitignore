@@ -1,0 +1,19 @@
+/.vs
+/Build
+/build
+
+# Android
+/android/.gradle
+/android/local.properties
+/android/app/build
+/android/app/.cxx
+/android/.idea
+*.apk
+*.aab
+*.user
+.vscode
+*.internal
+*.iml
+/.cppbuild
+/*.sln
+.DS_Store
