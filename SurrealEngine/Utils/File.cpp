@@ -31,6 +31,92 @@ extern const char* __progname;
 #include <cstring>
 #include <sstream>
 #include <cstdio>
+#include <cctype>
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
+
+static std::string LowerCaseName(std::string text)
+{
+	for (char& c : text)
+		c = (char)tolower((unsigned char)c);
+	return text;
+}
+
+void LogErrorToLogcat(const std::string& message)
+{
+	fprintf(stderr, "%s\n", message.c_str());
+	fflush(stderr);
+#ifdef __ANDROID__
+	__android_log_print(ANDROID_LOG_ERROR, "XComEnforcer", "%s", message.c_str());
+#endif
+}
+
+fs::path ResolvePathCaseInsensitive(const fs::path& path)
+{
+#ifdef WIN32
+	return path;
+#else
+	if (path.empty())
+		return path;
+
+	std::error_code ec;
+	if (fs::exists(path, ec))
+		return path;
+
+	fs::path result;
+	auto it = path.begin();
+	if (path.is_absolute())
+	{
+		result = *it;
+		++it;
+	}
+	else
+	{
+		result = fs::path(".");
+	}
+
+	for (; it != path.end(); ++it)
+	{
+		const std::string part = it->string();
+		if (part.empty() || part == ".")
+			continue;
+		if (part == "..")
+		{
+			result /= part;
+			continue;
+		}
+
+		fs::path candidate = result / part;
+		if (fs::exists(candidate, ec))
+		{
+			result = candidate;
+			continue;
+		}
+
+		bool found = false;
+		if (fs::is_directory(result, ec))
+		{
+			const std::string wanted = LowerCaseName(part);
+			for (const auto& entry : fs::directory_iterator(result, ec))
+			{
+				if (LowerCaseName(entry.path().filename().string()) == wanted)
+				{
+					result = entry.path();
+					found = true;
+					break;
+				}
+			}
+		}
+
+		// Cannot resolve this part. Give the original path back.
+		if (!found)
+			return path;
+	}
+
+	return result;
+#endif
+}
 
 #ifdef WIN32
 
@@ -208,18 +294,36 @@ public:
 
 std::shared_ptr<File> File::create_always(const std::string &filename)
 {
-	FILE* handle = fopen(filename.c_str(), "wb");
+	// Create the file in the folder that exists on the disk, so a folder name
+	// with other letter case still works.
+	fs::path target(filename);
+	fs::path parent = ResolvePathCaseInsensitive(target.parent_path());
+	if (!parent.empty())
+		target = parent / target.filename();
+
+	FILE* handle = fopen(target.string().c_str(), "wb");
 	if (handle == nullptr)
+	{
+		LogErrorToLogcat("Could not create file: " + filename + " (tried: " + target.string() + ")");
 		Exception::Throw("Could not create " + filename);
+	}
 
 	return std::make_shared<FileImpl>(handle);
 }
 
 std::shared_ptr<File> File::open_existing(const std::string &filename)
 {
-	FILE* handle = fopen(filename.c_str(), "rb");
+	// Windows ignores letter case. Android and Linux do not, so look the file
+	// up again with the case of the names on the disk.
+	std::string resolved = ResolvePathCaseInsensitive(fs::path(filename)).string();
+	FILE* handle = fopen(resolved.c_str(), "rb");
+	if (handle == nullptr && resolved != filename)
+		handle = fopen(filename.c_str(), "rb");
 	if (handle == nullptr)
+	{
+		LogErrorToLogcat("Could not open file: " + filename + " (tried: " + resolved + ")");
 		Exception::Throw("Could not open " + filename);
+	}
 
 	return std::make_shared<FileImpl>(handle);
 }

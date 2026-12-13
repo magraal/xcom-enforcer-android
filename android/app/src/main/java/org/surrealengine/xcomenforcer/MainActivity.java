@@ -1,5 +1,6 @@
 package org.surrealengine.xcomenforcer;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.AlertDialog;
@@ -7,12 +8,14 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -21,7 +24,6 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import org.libsdl.app.SDLActivity;
@@ -41,12 +43,21 @@ import java.util.Locale;
  *
  * Touch help on top of the game:
  * - ESC sends the Escape key, which opens the game menu.
- * - DATA shows the game-data path, or picks another folder on the phone.
+ * - DATA shows the game-data path and its state.
+ * - SELECT FOLDER opens the folder picker of Android.
  */
 public class MainActivity extends SDLActivity {
 
     private static final String PREFS = "enforcer";
     private static final String KEY_GAME_DIR = "gameDir";
+
+    // Folders the X-COM: Enforcer install must have. The check ignores case,
+    // because some copies use "system" or "maps" with small letters.
+    private static final String[] REQUIRED_SUBFOLDERS =
+        { "System", "Maps", "Textures", "Sounds", "Music" };
+
+    private static final int REQUEST_PICK_FOLDER = 1001;
+    private static final int REQUEST_STORAGE_PERMISSION = 1002;
 
     // True when the app started without "All files access". On return from the
     // settings screen the app restarts, so the engine can read the folder.
@@ -57,13 +68,28 @@ public class MainActivity extends SDLActivity {
         // The engine writes its config next to HOME. The app folder is always
         // writable, so it is a better place than the game folder.
         SDLActivity.nativeSetenv("HOME", getFilesDir().getAbsolutePath());
-        return new String[] { getGameDir(this), "--url", "Map00" };
+
+        String dir = getGameDir(this);
+
+        // Give the native engine the root folder before it loads Core.u,
+        // Engine.u, Enforcer.ini and User.ini.
+        try {
+            nativeSetGameFolder(dir);
+        } catch (Throwable ignored) {
+            // The path is also passed as the first argument below.
+        }
+
+        return new String[] { dir, "--url", "Map00" };
     }
+
+    /** Sets the game root folder in the native engine. */
+    private static native void nativeSetGameFolder(String path);
 
     @Override
     protected void onCreate(android.os.Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         startedWithoutFolderAccess = needsFolderPermission();
+        requestLegacyStoragePermission();
         addTouchButtons();
         showFolderProblemAtStart();
     }
@@ -97,7 +123,7 @@ public class MainActivity extends SDLActivity {
         new AlertDialog.Builder(this)
             .setTitle("Game data not found")
             .setMessage(dir + "\n\n" + dataStatus(dir))
-            .setPositiveButton("Choose folder", (d, w) -> browseForGameFolder())
+            .setPositiveButton("Select Enforcer Folder", (d, w) -> selectEnforcerFolder())
             .setNegativeButton("Close", null)
             .show();
     }
@@ -118,7 +144,13 @@ public class MainActivity extends SDLActivity {
             return "The folder cannot be listed. Check the \"All files access\" permission.";
         if (names.length == 0)
             return "This folder is empty.";
-        return "This folder has no System or Maps sub folder. Pick the folder that holds them.";
+
+        List<String> missing = missingSubfolders(dir);
+        if (!missing.isEmpty())
+            return "These sub folders are missing: " + join(missing)
+                + ". Pick the folder that holds System, Maps, Textures, Sounds and Music.";
+
+        return "The game data looks complete.";
     }
 
     /** Folder the app reads the game data from. */
@@ -136,8 +168,46 @@ public class MainActivity extends SDLActivity {
             .getAbsolutePath();
     }
 
+    /** Finds a sub folder and accepts small and large letters. */
+    static File findSubfolder(File parent, String name) {
+        File direct = new File(parent, name);
+        if (direct.isDirectory())
+            return direct;
+        File[] entries = parent.listFiles();
+        if (entries != null) {
+            for (File entry : entries) {
+                if (entry.isDirectory() && entry.getName().equalsIgnoreCase(name))
+                    return entry;
+            }
+        }
+        return null;
+    }
+
+    /** Names of the required sub folders that are not in the folder. */
+    static List<String> missingSubfolders(String dir) {
+        List<String> missing = new ArrayList<>();
+        File root = new File(dir);
+        for (String name : REQUIRED_SUBFOLDERS) {
+            if (findSubfolder(root, name) == null)
+                missing.add(name);
+        }
+        return missing;
+    }
+
+    /** The engine needs at least System and Maps to start. */
     private static boolean hasGameData(String dir) {
-        return new File(dir, "System").isDirectory() || new File(dir, "Maps").isDirectory();
+        File root = new File(dir);
+        return findSubfolder(root, "System") != null && findSubfolder(root, "Maps") != null;
+    }
+
+    private static String join(List<String> list) {
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < list.size(); i++) {
+            if (i > 0)
+                text.append(", ");
+            text.append(list.get(i));
+        }
+        return text.toString();
     }
 
     private void addTouchButtons() {
@@ -155,6 +225,10 @@ public class MainActivity extends SDLActivity {
         Button data = makeButton("DATA");
         data.setOnClickListener(v -> showDataMenu());
         bar.addView(data);
+
+        Button folder = makeButton("SELECT FOLDER");
+        folder.setOnClickListener(v -> selectEnforcerFolder());
+        bar.addView(folder);
 
         RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -193,13 +267,14 @@ public class MainActivity extends SDLActivity {
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
         builder.setTitle("Game data");
         builder.setMessage(dir + "\n\n" + dataStatus(dir));
-        builder.setPositiveButton("Choose folder", (d, w) -> requestFolderAccess());
+        builder.setPositiveButton("Select Enforcer Folder", (d, w) -> selectEnforcerFolder());
         builder.setNegativeButton("Send ESC", (d, w) -> sendEscape());
         builder.setNeutralButton("Close", null);
         builder.show();
     }
 
-    private void requestFolderAccess() {
+    /** Opens the system folder picker, or the built-in browser as a fallback. */
+    private void selectEnforcerFolder() {
         if (needsFolderPermission()) {
             new AlertDialog.Builder(this)
                 .setTitle("Folder access")
@@ -210,23 +285,108 @@ public class MainActivity extends SDLActivity {
             return;
         }
 
-        browseForGameFolder();
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            startActivityForResult(intent, REQUEST_PICK_FOLDER);
+        } catch (Exception e) {
+            // No file manager on the phone. Use the simple folder list.
+            browseForGameFolder();
+        }
     }
 
-    /** Opens the folder list at the current game folder, or at the phone storage. */
-    private void browseForGameFolder() {
-        File start = new File(getGameDir(this));
-        while (start != null && !start.isDirectory())
-            start = start.getParentFile();
-        if (start == null)
-            start = Environment.getExternalStorageDirectory();
-        browse(start);
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQUEST_PICK_FOLDER)
+            return;
+        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
+            // The user picked nothing. Let the user browse the folders here.
+            browseForGameFolder();
+            return;
+        }
+
+        Uri uri = data.getData();
+        String path = pathFromTreeUri(uri);
+        if (path == null) {
+            Toast.makeText(this, "Android did not give a normal folder path. Use the simple folder list.", Toast.LENGTH_LONG).show();
+            browseForGameFolder();
+            return;
+        }
+        if (hasGameData(path)) {
+            chooseFolder(new File(path));
+        } else {
+            // The picked folder might be the parent. Look one level down.
+            File nested = findNestedGameFolder(new File(path));
+            if (nested != null)
+                chooseFolder(nested);
+            else {
+                Toast.makeText(this, dataStatus(path), Toast.LENGTH_LONG).show();
+                chooseFolder(new File(path));
+            }
+        }
+    }
+
+    /** Finds a sub folder that holds the game data, one level below. */
+    private static File findNestedGameFolder(File root) {
+        File[] entries = root.listFiles();
+        if (entries == null)
+            return null;
+        for (File entry : entries) {
+            if (entry.isDirectory() && hasGameData(entry.getAbsolutePath()))
+                return entry;
+        }
+        return null;
+    }
+
+    /** Turns a folder tree URI into /storage/emulated/0/... when possible. */
+    static String pathFromTreeUri(Uri uri) {
+        try {
+            String docId = DocumentsContract.getTreeDocumentId(uri);
+            String[] parts = docId.split(":", 2);
+            String volume = parts[0];
+            String relative = parts.length > 1 ? parts[1] : "";
+            File base;
+            if (volume.equalsIgnoreCase("primary") || volume.equalsIgnoreCase("home"))
+                base = Environment.getExternalStorageDirectory();
+            else
+                base = new File("/storage/" + volume);
+            File folder = relative.isEmpty() ? base : new File(base, relative);
+            if (folder.isDirectory())
+                return folder.getAbsolutePath();
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_STORAGE_PERMISSION && !needsFolderPermission()) {
+            // The engine may already run. Start again so it can read the files.
+            restartApp();
+        }
     }
 
     private boolean needsFolderPermission() {
         if (Build.VERSION.SDK_INT < 30)
             return false;
         return !Environment.isExternalStorageManager();
+    }
+
+    /** Android 10 and older use the normal storage permission. */
+    private void requestLegacyStoragePermission() {
+        if (Build.VERSION.SDK_INT < 23 || Build.VERSION.SDK_INT >= 30)
+            return;
+        if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)
+            == PackageManager.PERMISSION_GRANTED)
+            return;
+        requestPermissions(new String[] {
+            Manifest.permission.READ_EXTERNAL_STORAGE,
+            Manifest.permission.WRITE_EXTERNAL_STORAGE
+        }, REQUEST_STORAGE_PERMISSION);
     }
 
     private void openFolderPermission() {
@@ -243,6 +403,16 @@ public class MainActivity extends SDLActivity {
                 Toast.makeText(this, "Cannot open the settings screen.", Toast.LENGTH_LONG).show();
             }
         }
+    }
+
+    /** Opens the folder list at the current game folder, or at the phone storage. */
+    private void browseForGameFolder() {
+        File start = new File(getGameDir(this));
+        while (start != null && !start.isDirectory())
+            start = start.getParentFile();
+        if (start == null)
+            start = Environment.getExternalStorageDirectory();
+        browse(start);
     }
 
     /** Simple folder list: "use this folder", "..", then the sub folders. */
@@ -284,9 +454,9 @@ public class MainActivity extends SDLActivity {
     private void chooseFolder(File dir) {
         String path = dir.getAbsolutePath();
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_GAME_DIR, path).apply();
-        if (!hasGameData(path)) {
+        List<String> missing = missingSubfolders(path);
+        if (!missing.isEmpty())
             Toast.makeText(this, dataStatus(path), Toast.LENGTH_LONG).show();
-        }
         restartApp();
     }
 

@@ -74,6 +74,14 @@ public:
 	static std::string find_truetype_font(const std::string& font_name);
 };
 
+// Finds a path whose name differs only in letter case. Returns the given path
+// when no match is found. Android and Linux are case sensitive, but the game
+// data comes from Windows, where names have mixed case.
+fs::path ResolvePathCaseInsensitive(const fs::path& path);
+
+// Writes an error with the full path to the Android log and to stderr.
+void LogErrorToLogcat(const std::string& message);
+
 // This is needed because on Linux, path::make_preferred() does NOT convert
 // Windows directory separators to Linux ones on the grounds that they can be denoting a name
 // e.g.: "this\is\a\file.txt"

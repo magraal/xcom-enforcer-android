@@ -2,7 +2,21 @@
 #include "Precomp.h"
 #include "UE1GameDatabase.h"
 #include "Utils/SHA1Sum.h"
+#include "Utils/File.h"
+#include <cctype>
 #include <iostream>
+
+static bool EqualsIgnoreCase(const std::string& a, const std::string& b)
+{
+	if (a.size() != b.size())
+		return false;
+	for (size_t i = 0; i < a.size(); i++)
+	{
+		if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i]))
+			return false;
+	}
+	return true;
+}
 
 std::pair<KnownUE1Games, std::string> FindUE1GameInPath(const std::string& ue1_game_root_folder_path)
 {
@@ -12,13 +26,15 @@ std::pair<KnownUE1Games, std::string> FindUE1GameInPath(const std::string& ue1_g
 	if (!fs::exists(ue1_game_root_folder_path) || !fs::is_directory(ue1_game_root_folder_path))
 		return std::make_pair(KnownUE1Games::UE1_GAME_NOT_FOUND, "");
 
-	const auto UE1GameSystemPath = fs::path(ue1_game_root_folder_path) / "System";
-	const auto UE1GameSystem64Path = fs::path(ue1_game_root_folder_path) / "System64";
+	// The game data comes from Windows, where folder names ignore letter case.
+	// Android and Linux do not, so find the real names on the disk.
+	const auto UE1GameSystemPath = ResolvePathCaseInsensitive(fs::path(ue1_game_root_folder_path) / "System");
+	const auto UE1GameSystem64Path = ResolvePathCaseInsensitive(fs::path(ue1_game_root_folder_path) / "System64");
 
 	for (auto& executable_name : knownUE1ExecutableNames)
 	{
-		auto executablePath = UE1GameSystemPath / executable_name;
-		auto executablePath64 = UE1GameSystem64Path / executable_name;
+		auto executablePath = ResolvePathCaseInsensitive(UE1GameSystemPath / executable_name);
+		auto executablePath64 = ResolvePathCaseInsensitive(UE1GameSystem64Path / executable_name);
 
 		std::string sha1sum = SHA1Sum::of_file(executablePath);
 		std::string sha1sum64 = SHA1Sum::of_file(executablePath64);
@@ -34,8 +50,8 @@ std::pair<KnownUE1Games, std::string> FindUE1GameInPath(const std::string& ue1_g
 		{
 			// X-COM: Enforcer: only the GOG executable is hashed so far. Accept other
 			// builds by file name until their hashes are added to the table.
-			if (executable_name == "XCom.exe" || executable_name == "Enforcer.exe")
-				return std::make_pair(KnownUE1Games::XCOM_ENFORCER_420, executable_name);
+			if (EqualsIgnoreCase(executable_name, "XCom.exe") || EqualsIgnoreCase(executable_name, "Enforcer.exe"))
+				return std::make_pair(KnownUE1Games::XCOM_ENFORCER_420, executablePath.filename().string());
 
 			return std::make_pair(KnownUE1Games::UE1_GAME_NOT_FOUND, "");
 		}

@@ -44,6 +44,23 @@ void GameFolderSelection::UpdateList()
 	}
 }
 
+std::string GameFolderSelection::MissingSubFolders(const std::string& folder)
+{
+	static const char* names[] = { "System", "Maps", "Textures", "Sounds", "Music" };
+	std::string missing;
+	for (const char* name : names)
+	{
+		auto path = ResolvePathCaseInsensitive(fs::path(folder) / name);
+		if (!fs::is_directory(path))
+		{
+			if (!missing.empty())
+				missing += ", ";
+			missing += name;
+		}
+	}
+	return missing;
+}
+
 GameLaunchInfo GameFolderSelection::GetLaunchInfo(int selectedGame)
 {
 	if (selectedGame < 0 || (size_t)selectedGame >= Games.size())
@@ -65,6 +82,18 @@ GameLaunchInfo GameFolderSelection::ExamineFolder(const std::string& path)
 		return info;
 
 	auto ue1_game = FindUE1GameInPath(path);
+
+	// X-COM: Enforcer: accept the folder by its structure when the executable is
+	// missing or has another name. The data is copied to phones by hand, so the
+	// game executable is often not there.
+	if (ue1_game.first == KnownUE1Games::UE1_GAME_NOT_FOUND)
+	{
+		auto systemFolder = ResolvePathCaseInsensitive(fs::path(path) / "System");
+		auto mapsFolder = ResolvePathCaseInsensitive(fs::path(path) / "Maps");
+		auto corePackage = ResolvePathCaseInsensitive(systemFolder / "Core.u");
+		if (fs::is_directory(systemFolder) && fs::is_directory(mapsFolder) && fs::is_regular_file(corePackage))
+			ue1_game = std::make_pair(KnownUE1Games::XCOM_ENFORCER_420, std::string("Enforcer.exe"));
+	}
 
 	if (ue1_game.first != KnownUE1Games::UE1_GAME_NOT_FOUND)
 	{

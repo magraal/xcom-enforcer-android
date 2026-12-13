@@ -314,7 +314,9 @@
 PackageManager::PackageManager(const GameLaunchInfo& launchInfo) : launchInfo(launchInfo)
 {
 	gameRootFolderPath = fs::path(launchInfo.gameRootFolder);
-	gameSystemFolderPath = gameRootFolderPath / "System";
+	// Windows ignores letter case, Android and Linux do not. Find the real
+	// System folder name on the disk.
+	gameSystemFolderPath = ResolvePathCaseInsensitive(gameRootFolderPath / "System");
 
 	RegisterNativeClasses();
 	CreateTransientPackage();
@@ -353,7 +355,8 @@ Package* PackageManager::GetPackage(const NameString& name)
 	}
 	else
 	{
-		Exception::Throw("Could not find package " + name.ToString());
+		LogErrorToLogcat("Could not find package " + name.ToString() + ". The package is not in " + gameSystemFolderPath.string());
+		Exception::Throw("Could not find package " + name.ToString() + " (searched " + gameSystemFolderPath.string() + ")");
 	}
 
 	return package.get();
@@ -379,7 +382,8 @@ Package* PackageManager::LoadMap(const std::string& path)
 	// This should work if path only contains the map name and not any "."s or ".."s
 	for (auto& folder : mapFolders)
 	{
-		if (auto finalPath = fs::path(folder) / mapFilename ; fs::exists(finalPath))
+		auto finalPath = ResolvePathCaseInsensitive(fs::path(folder) / mapFilename);
+		if (fs::exists(finalPath))
 			return GC::Alloc<Package>(this, mapFilename.stem().string(), finalPath.string());
 	}
 
@@ -388,9 +392,9 @@ Package* PackageManager::LoadMap(const std::string& path)
 	// Or is it relative to the previous map?
 	//
 	// Only one of the above is most likely true. Let's begin with assuming its relative to the Maps folder.
-	const auto mapsFolder = gameRootFolderPath / "Maps";
+	const auto mapsFolder = ResolvePathCaseInsensitive(gameRootFolderPath / "Maps");
 
-	auto absolute_path = (mapsFolder / mapPath).lexically_normal();
+	auto absolute_path = ResolvePathCaseInsensitive((mapsFolder / mapPath).lexically_normal());
 
 	// Add the file extension if it is missing
 	if (!absolute_path.has_extension())
@@ -443,6 +447,9 @@ void PackageManager::ScanForMaps()
 {
 	for (auto& mapFolderPath : mapFolders)
 	{
+		std::error_code ec;
+		if (!fs::is_directory(mapFolderPath, ec))
+			continue;
 		for (const auto& dir_entry: fs::directory_iterator{mapFolderPath})
 			if (dir_entry.is_regular_file())
 				maps.push_back(dir_entry.path().filename().string());
@@ -538,6 +545,7 @@ void PackageManager::ScanPaths()
 
 		// Calculate the final, absolute path
 		auto finalPath = (gameSystemFolderPath / currentPath).lexically_normal().parent_path();
+		finalPath = ResolvePathCaseInsensitive(finalPath);
 
 		// Add map folders in a separate list, so ScanForMaps() can use them
 		if (filename.string() == "*." + GetMapExtension())
@@ -740,10 +748,7 @@ std::unique_ptr<IniFile>& PackageManager::LoadUserIniFile()
 	if (!ini)
 	{
 		// Case sensitivity check
-		if (fs::exists(gameSystemFolderPath / "User.ini"))
-			ini = std::make_unique<IniFile>((gameSystemFolderPath / "User.ini").string());
-		else
-			ini = std::make_unique<IniFile>((gameSystemFolderPath/ "user.ini").string());
+		ini = std::make_unique<IniFile>(ResolvePathCaseInsensitive(gameSystemFolderPath / "User.ini").string());
 	}
 
 	return ini;

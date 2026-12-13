@@ -34,6 +34,10 @@ public:
 	static void UpdateList();
 	static GameLaunchInfo GetLaunchInfo(int selectedGame);
 
+	// Names of the required sub folders that are not in the folder, as text.
+	// The check ignores the letter case.
+	static std::string MissingSubFolders(const std::string& folder);
+
 	static Array<GameLaunchInfo> Games;
 
 private:

@@ -78,13 +78,16 @@ int GameApp::runDirect(Array<std::string> args)
 		if (GameFolderSelection::Games.empty())
 		{
 			std::string folder = args.empty() ? std::string("(no folder given)") : args[0];
+			std::string missing = GameFolderSelection::MissingSubFolders(folder);
 			std::string message =
-				"Game data not found in:\n" + folder + "\n\n"
-				"Copy the X-COM: Enforcer files to that folder.\n"
-				"It must hold System, Maps, Textures, Sounds and Music.\n\n"
-				"Or tap DATA in the top left corner and choose the folder.";
-			fprintf(stderr, "%s\n", message.c_str());
-			fflush(stderr);
+				"Game data not found in:\n" + folder + "\n\n";
+			if (!missing.empty())
+				message += "Missing sub folders: " + missing + "\n\n";
+			message +=
+				"The folder must hold System, Maps, Textures, Sounds and Music.\n"
+				"Small and large letters are both fine.\n\n"
+				"Tap SELECT FOLDER in the top left corner and choose the folder.";
+			LogErrorToLogcat(message);
 			SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "X-COM: Enforcer", message.c_str(), nullptr);
 
 			// Keep the process alive so the DATA button can pick another folder.
@@ -99,8 +102,8 @@ int GameApp::runDirect(Array<std::string> args)
 	}
 	catch (const std::exception& e)
 	{
-		fprintf(stderr, "UNCAUGHT EXCEPTION: %s\n", e.what());
-		fflush(stderr);
+		// Show the missing file or package on the screen and in the log.
+		LogErrorToLogcat(std::string("The game stopped: ") + e.what());
 		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "X-COM: Enforcer", e.what(), nullptr);
 	}
 

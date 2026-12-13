@@ -5,6 +5,14 @@
          newer need this permission for a folder outside the app folder. -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
 
+    <!-- Android 10 and older use the normal storage permission. -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+
     <application
         android:label="X-COM: Enforcer"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen"
