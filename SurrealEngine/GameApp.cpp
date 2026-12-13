@@ -77,11 +77,20 @@ int GameApp::runDirect(Array<std::string> args)
 		GameFolderSelection::UpdateList();
 		if (GameFolderSelection::Games.empty())
 		{
-			SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "X-COM: Enforcer",
-				"Game data not found.\n\nCopy the X-COM: Enforcer files to:\n"
-				"/sdcard/Android/data/org.surrealengine.xcomenforcer/files/Enforcer\n\n"
-				"The folder must hold System, Maps, Textures, Sounds and Music.", nullptr);
-			return 0;
+			std::string folder = args.empty() ? std::string("(no folder given)") : args[0];
+			std::string message =
+				"Game data not found in:\n" + folder + "\n\n"
+				"Copy the X-COM: Enforcer files to that folder.\n"
+				"It must hold System, Maps, Textures, Sounds and Music.\n\n"
+				"Or tap DATA in the top left corner and choose the folder.";
+			fprintf(stderr, "%s\n", message.c_str());
+			fflush(stderr);
+			SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "X-COM: Enforcer", message.c_str(), nullptr);
+
+			// Keep the process alive so the DATA button can pick another folder.
+			// Choosing a folder restarts the app.
+			for (;;)
+				SDL_Delay(1000);
 		}
 
 		GameLaunchInfo info = GameFolderSelection::GetLaunchInfo(0);

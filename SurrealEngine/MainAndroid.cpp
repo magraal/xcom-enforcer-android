@@ -14,8 +14,9 @@ extern "C" int SDL_main(int argc, char** argv)
 		args.push_back(argv[i]);
 
 	// The engine keeps its settings and logs in ~/.config. Android apps have no
-	// home folder, so point HOME at the app folder that holds the game data.
-	if (!args.empty())
+	// home folder. MainActivity already sets HOME to the app folder; this is only
+	// a fallback for other entry points.
+	if (!getenv("HOME") && !args.empty())
 	{
 		std::error_code ec;
 		auto appFolder = std::filesystem::path(args[0]).parent_path();

@@ -15,8 +15,16 @@ What is wired up:
 - **Audio:** OpenAL Soft, built for Android.
 - **Game data:** read from
   `/sdcard/Android/data/org.surrealengine.xcomenforcer/files/Enforcer`.
-- **Start:** the app starts the first mission (`Map00`) directly, because the
-  game menu needs the ESC key and a touch screen has no keys.
+- **Touch bar:** two buttons in the top left corner. `ESC` sends the Escape
+  key, which opens and closes the game menu. `DATA` shows the game-data path
+  and opens a folder picker.
+- **Game folder:** the app uses the default folder, or the folder the user
+  picks with `DATA`. The pick is saved and the app restarts on it. Android 11
+  and newer ask for "All files access" first, so the engine can read any
+  folder on the phone.
+- **Start:** the app starts the first mission (`Map00`) directly. If the folder
+  has no game data, the app shows the exact path it looked in and stays open
+  so the user can pick a folder.
 
 Not checked yet: the APK was built here, but it was not started on a phone or
 an emulator. The first run on a device will show what still fails.
@@ -46,8 +54,7 @@ Only `arm64-v8a` is built. The device needs Vulkan (Android 7 or newer).
 
 ## Known gaps
 
-1. The menu cannot be used without a keyboard. A touch keyboard or a key bar is
-   needed for ESC and the other keys.
+1. Only ESC has a touch button. Other keys still need a keyboard or a game pad.
 2. The widget theme file `SurrealEngine.pk3` is not in the APK. The game does
    not need it, but the launcher and the message dialogs do.
 3. The game data must be copied by hand.
