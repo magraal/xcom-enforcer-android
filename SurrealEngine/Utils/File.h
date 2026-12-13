@@ -82,6 +82,13 @@ fs::path ResolvePathCaseInsensitive(const fs::path& path);
 // Writes an error with the full path to the Android log and to stderr.
 void LogErrorToLogcat(const std::string& message);
 
+// Adds lines to the short error log that the app can show on the phone, so
+// the user can read it without a PC and logcat.
+void AddRecentErrorLines(const std::string& message);
+
+// Returns the last lines of the error log as plain text.
+std::string GetRecentErrorText(int maxLines = 120);
+
 // This is needed because on Linux, path::make_preferred() does NOT convert
 // Windows directory separators to Linux ones on the grounds that they can be denoting a name
 // e.g.: "this\is\a\file.txt"

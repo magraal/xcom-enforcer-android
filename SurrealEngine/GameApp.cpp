@@ -65,8 +65,7 @@ int GameApp::runDirect(Array<std::string> args)
 	}
 	catch (const std::exception& e)
 	{
-		fprintf(stderr, "Widget resources not loaded: %s\n", e.what());
-		fflush(stderr);
+		LogErrorToLogcat(std::string("Widget resources not loaded: ") + e.what());
 	}
 
 	try

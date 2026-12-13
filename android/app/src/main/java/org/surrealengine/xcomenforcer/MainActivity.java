@@ -5,6 +5,8 @@ import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.AlertDialog;
 import android.app.PendingIntent;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -17,6 +19,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
+import android.text.method.ScrollingMovementMethod;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -24,13 +28,20 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import org.libsdl.app.SDLActivity;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -43,10 +54,13 @@ import java.util.Locale;
  *
  * Touch help on top of the game:
  * - ESC sends the Escape key, which opens the game menu.
- * - DATA shows the game-data path and its state.
+ * - DATA shows the game-data path, its state and the last engine errors.
+ * - LOG shows the same error text in a scrollable view.
  * - SELECT FOLDER opens the folder picker of Android.
  */
 public class MainActivity extends SDLActivity {
+
+    private static final String TAG = "XComEnforcer";
 
     private static final String PREFS = "enforcer";
     private static final String KEY_GAME_DIR = "gameDir";
@@ -58,10 +72,17 @@ public class MainActivity extends SDLActivity {
 
     private static final int REQUEST_PICK_FOLDER = 1001;
     private static final int REQUEST_STORAGE_PERMISSION = 1002;
+    private static final int REQUEST_SAVE_LOG = 1003;
 
     // True when the app started without "All files access". On return from the
     // settings screen the app restarts, so the engine can read the folder.
     private boolean startedWithoutFolderAccess;
+
+    // The log text that the Save log button writes to a file.
+    private String pendingLogToSave = "";
+
+    /** Returns the last error lines of the engine as plain text. */
+    private static native String nativeGetRecentLog(int maxLines);
 
     @Override
     protected String[] getArguments() {
@@ -226,6 +247,10 @@ public class MainActivity extends SDLActivity {
         data.setOnClickListener(v -> showDataMenu());
         bar.addView(data);
 
+        Button log = makeButton("LOG");
+        log.setOnClickListener(v -> showLogMenu());
+        bar.addView(log);
+
         Button folder = makeButton("SELECT FOLDER");
         folder.setOnClickListener(v -> selectEnforcerFolder());
         bar.addView(folder);
@@ -266,11 +291,132 @@ public class MainActivity extends SDLActivity {
         String dir = getGameDir(this);
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
         builder.setTitle("Game data");
-        builder.setMessage(dir + "\n\n" + dataStatus(dir));
+        builder.setMessage(dir + "\n\n" + dataStatus(dir)
+            + "\n\n=== Last errors ===\n" + lastErrorText(12));
         builder.setPositiveButton("Select Enforcer Folder", (d, w) -> selectEnforcerFolder());
-        builder.setNegativeButton("Send ESC", (d, w) -> sendEscape());
+        builder.setNegativeButton("See log", (d, w) -> showLogMenu());
+        builder.setNeutralButton("Send ESC", (d, w) -> sendEscape());
+        builder.show();
+    }
+
+    /** The last error lines of the engine, or a short note when there are none. */
+    private String lastErrorText(int maxLines) {
+        try {
+            String text = nativeGetRecentLog(maxLines);
+            if (text != null && !text.trim().isEmpty())
+                return text.trim();
+        } catch (Throwable ignored) {
+            // The engine may not be started yet.
+        }
+        return "(no errors recorded yet)";
+    }
+
+    /** Shows the last errors and engine log lines in a scrolling text view. */
+    private void showLogMenu() {
+        String text = "Game folder: " + getGameDir(this) + "\n" + dataStatus(getGameDir(this))
+            + "\n\n" + lastErrorText(120);
+        pendingLogToSave = text;
+
+        TextView view = new TextView(this);
+        view.setText(text);
+        view.setTextSize(13);
+        view.setTypeface(android.graphics.Typeface.MONOSPACE);
+        int pad = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 12,
+            getResources().getDisplayMetrics());
+        view.setPadding(pad, pad, pad, pad);
+        view.setMovementMethod(new ScrollingMovementMethod());
+
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(view);
+
+        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        builder.setTitle("Engine log");
+        builder.setView(scroll);
+        builder.setPositiveButton("Save log to file", (d, w) -> saveLogToFile());
+        builder.setNegativeButton("Copy log", (d, w) -> copyLogToClipboard());
         builder.setNeutralButton("Close", null);
         builder.show();
+    }
+
+    /** Copies the log text to the clipboard, so the user can send it. */
+    private void copyLogToClipboard() {
+        ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (clipboard == null) {
+            Toast.makeText(this, "Cannot open the clipboard.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        clipboard.setPrimaryClip(ClipData.newPlainText("XComEnforcer log", getLogToSave()));
+        Toast.makeText(this, "Log copied. Paste it into a chat or a mail.", Toast.LENGTH_LONG).show();
+    }
+
+    private String getLogToSave() {
+        String text = pendingLogToSave;
+        if (text == null || text.isEmpty())
+            text = "Game folder: " + getGameDir(this) + "\n" + dataStatus(getGameDir(this))
+                + "\n\n" + lastErrorText(250);
+        return text;
+    }
+
+    /**
+     * Saves the log text to a file. First tries the system save-to-file dialog
+     * (works with no permission). Cards without "All files access" can use
+     * the fallback file in the app folder.
+     */
+    private void saveLogToFile() {
+        pendingLogToSave = getLogToSave();
+        try {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("text/plain");
+            intent.putExtra(Intent.EXTRA_TITLE, suggestLogFileName());
+            startActivityForResult(intent, REQUEST_SAVE_LOG);
+        } catch (Exception e) {
+            // No file manager on the phone. Write the file directly.
+            writeLogFileDirectly();
+        }
+    }
+
+    /** Writes the log to a text file that the user can find on the phone. */
+    private void writeLogFileDirectly() {
+        String name = suggestLogFileName();
+        File target = null;
+        if (!needsFolderPermission()) {
+            File folder = new File(getGameDir(this));
+            if (folder.isDirectory() && folder.canWrite())
+                target = new File(folder, name);
+        }
+        if (target == null)
+            target = new File(getFilesDir(), name);
+
+        try {
+            try (FileOutputStream out = new FileOutputStream(target)) {
+                out.write(getLogToSave().getBytes(StandardCharsets.UTF_8));
+            }
+            Log.i(TAG, "Log saved to " + target.getAbsolutePath());
+            Toast.makeText(this, "Log saved: " + name, Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Log.e(TAG, "Cannot save the log file: " + e.getMessage());
+            Toast.makeText(this, "Cannot save the log file. Try Copy log instead.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** Offers to send the log text with another app (mail, chat, ...). */
+    private void shareLogText() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_SEND);
+            intent.setType("text/plain");
+            intent.putExtra(Intent.EXTRA_SUBJECT, "XComEnforcer log");
+            intent.putExtra(Intent.EXTRA_TEXT, getLogToSave());
+            startActivity(Intent.createChooser(intent, "Send log"));
+        } catch (Exception e) {
+            Toast.makeText(this, "Cannot share the log text.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** File name for the saved log, with the current date and time. */
+    private String suggestLogFileName() {
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+        return "XComEnforcer-log-" + stamp + ".txt";
     }
 
     /** Opens the system folder picker, or the built-in browser as a fallback. */
@@ -300,6 +446,21 @@ public class MainActivity extends SDLActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_SAVE_LOG) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                writeLogToUri(data.getData());
+            } else {
+                // The user picked nothing. Write it directly or share the text.
+                new AlertDialog.Builder(this)
+                    .setTitle("Save log")
+                    .setMessage("No file was picked. You can save the log in the app folder, or share the text.")
+                    .setPositiveButton("App folder", (d, w) -> writeLogFileDirectly())
+                    .setNegativeButton("Share", (d, w) -> shareLogText())
+                    .setNeutralButton("Cancel", null)
+                    .show();
+            }
+            return;
+        }
         if (requestCode != REQUEST_PICK_FOLDER)
             return;
         if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) {
@@ -359,6 +520,19 @@ public class MainActivity extends SDLActivity {
         } catch (Exception ignored) {
         }
         return null;
+    }
+
+    /** Writes the log text to the file the user picked in the save dialog. */
+    private void writeLogToUri(Uri uri) {
+        try (OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+            if (out == null)
+                throw new IllegalStateException("No output stream");
+            out.write(getLogToSave().getBytes(StandardCharsets.UTF_8));
+            Toast.makeText(this, "Log saved.", Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Log.e(TAG, "Cannot write the log file: " + e.getMessage());
+            Toast.makeText(this, "Cannot save the log file. Try Copy log instead.", Toast.LENGTH_LONG).show();
+        }
     }
 
     @Override

@@ -32,6 +32,8 @@ extern const char* __progname;
 #include <sstream>
 #include <cstdio>
 #include <cctype>
+#include <deque>
+#include <mutex>
 #ifdef __ANDROID__
 #include <android/log.h>
 #endif
@@ -43,8 +45,59 @@ static std::string LowerCaseName(std::string text)
 	return text;
 }
 
+// The last error lines are kept in memory so the app can show them on the
+// phone. The user can read them without a PC and without logcat.
+static std::deque<std::string> recentErrorLines;
+static std::mutex recentErrorMutex;
+static const size_t MAX_RECENT_ERROR_LINES = 500;
+
+static void AppendErrorLine(const std::string& line)
+{
+	std::lock_guard<std::mutex> lock(recentErrorMutex);
+	recentErrorLines.push_back(line);
+	while (recentErrorLines.size() > MAX_RECENT_ERROR_LINES)
+		recentErrorLines.pop_front();
+}
+
+void AddRecentErrorLines(const std::string& message)
+{
+	std::istringstream stream(message);
+	std::string line;
+	bool any = false;
+	while (std::getline(stream, line))
+	{
+		if (!line.empty() && line.back() == '\r')
+			line.pop_back();
+		AppendErrorLine(line);
+		any = true;
+	}
+	if (!any)
+		AppendErrorLine(message);
+}
+
+std::string GetRecentErrorText(int maxLines)
+{
+	std::lock_guard<std::mutex> lock(recentErrorMutex);
+	if (recentErrorLines.empty())
+		return "(no errors recorded yet)\n";
+
+	size_t count = recentErrorLines.size();
+	if (maxLines > 0 && (size_t)maxLines < count)
+		count = (size_t)maxLines;
+
+	std::string text;
+	size_t first = recentErrorLines.size() - count;
+	for (size_t i = first; i < recentErrorLines.size(); i++)
+	{
+		text += recentErrorLines[i];
+		text += "\n";
+	}
+	return text;
+}
+
 void LogErrorToLogcat(const std::string& message)
 {
+	AddRecentErrorLines(message);
 	fprintf(stderr, "%s\n", message.c_str());
 	fflush(stderr);
 #ifdef __ANDROID__

@@ -1,9 +1,12 @@
 #include "Precomp.h"
 #include "GameApp.h"
+#include "Utils/File.h"
+#include "Utils/Logger.h"
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <jni.h>
 #include <cstdlib>
+#include <deque>
 #include <filesystem>
 
 // Root folder of the game data, given by MainActivity through JNI.
@@ -22,6 +25,35 @@ Java_org_surrealengine_xcomenforcer_MainActivity_nativeSetGameFolder(JNIEnv* env
 		androidGameFolder = chars;
 		env->ReleaseStringUTFChars(path, chars);
 	}
+}
+
+// Returns the last error lines and the last engine log lines as plain text.
+// MainActivity shows this text in the DATA dialog, so the user can read the
+// exact missing file path on the phone and save it to a file.
+extern "C" JNIEXPORT jstring JNICALL
+Java_org_surrealengine_xcomenforcer_MainActivity_nativeGetRecentLog(JNIEnv* env, jclass, jint maxLines)
+{
+	int wanted = maxLines > 0 ? (int)maxLines : 120;
+
+	std::string text = "=== Last errors ===\n";
+	text += GetRecentErrorText(wanted);
+
+	text += "\n=== Engine log (last lines) ===\n";
+	std::deque<std::string> tail;
+	for (const LogMessageLine& line : Logger::Get()->GetLog())
+	{
+		const std::string source = line.Source.empty() ? "<Surreal Engine>" : line.Source;
+		tail.push_back(source + ": " + line.Text);
+		while (tail.size() > 60)
+			tail.pop_front();
+	}
+	if (tail.empty())
+		text += "(no engine log lines yet)\n";
+	else
+		for (const std::string& line : tail)
+			text += line + "\n";
+
+	return env->NewStringUTF(text.c_str());
 }
 
 // SDLActivity starts this function on its own thread. The arguments come from
