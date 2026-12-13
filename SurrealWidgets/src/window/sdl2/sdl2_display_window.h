@@ -70,6 +70,9 @@ public:
 	void OnMouseButtonDown(const SDL_MouseButtonEvent& event);
 	void OnMouseWheel(const SDL_MouseWheelEvent& event);
 	void OnMouseMotion(const SDL_MouseMotionEvent& event);
+	void OnFingerDown(const SDL_TouchFingerEvent& event);
+	void OnFingerUp(const SDL_TouchFingerEvent& event);
+	void OnFingerMotion(const SDL_TouchFingerEvent& event);
 	void OnJoyButtonUp(const SDL_ControllerButtonEvent& event);
 	void OnJoyButtonDown(const SDL_ControllerButtonEvent& event);
 	void OnPaintEvent();
@@ -86,6 +89,15 @@ public:
 	{
 		double uiscale = GetDpiScale();
 		return Point(event.x / uiscale, event.y / uiscale);
+	}
+
+	Point GetFingerPos(const SDL_TouchFingerEvent& event)
+	{
+		// SDL finger x/y are 0..1 of the window. Mouse x/y are pixels.
+		int w = 0, h = 0;
+		SDL_GetWindowSize(Handle.window, &w, &h);
+		double uiscale = GetDpiScale();
+		return Point(event.x * w / uiscale, event.y * h / uiscale);
 	}
 
 	static void ProcessEvents();

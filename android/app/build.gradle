@@ -2,6 +2,41 @@ plugins {
     id 'com.android.application'
 }
 
+// Pack SurrealEngine.pk3 (theme, fonts, icons) into the APK assets from
+// ../../Resources. The Java side unpacks it to the app files folder at start,
+// where HOME points, and the engine loader looks for it there first.
+def resourcesDir = file("${rootDir}/../Resources")
+def pk3Asset = file("src/main/assets/SurrealEngine.pk3")
+def needsPk3 = !pk3Asset.exists() || [
+        file("${rootDir}/../Resources/theme/Theme.css"),
+        file("${rootDir}/../Resources/noto/NotoSans-Regular.ttf"),
+        file("${rootDir}/../Resources/noto/NotoSansArmenian-Regular.ttf"),
+        file("${rootDir}/../Resources/noto/NotoSansGeorgian-Regular.ttf")
+].any { it.exists() && (!pk3Asset.exists() || it.lastModified() > pk3Asset.lastModified()) }
+if (needsPk3) {
+    println "Building ${pk3Asset} from ${resourcesDir}"
+    pk3Asset.parentFile.mkdirs()
+    def pb = new ProcessBuilder(
+            "python3", "-c",
+            "import os,sys,zipfile; src,out=sys.argv[1],sys.argv[2]; z=zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED); [z.write(os.path.join(r,f), os.path.relpath(os.path.join(r,f),src).replace(os.sep,'/')) for r,d,fs in os.walk(src) for f in sorted(fs)]; z.close()",
+            resourcesDir.absolutePath, pk3Asset.absolutePath)
+    def proc = pb.start()
+    // Close stdin so the child cannot block, then drain output.
+    proc.outputStream.close()
+    def outText = proc.inputStream.getText("UTF-8")
+    if (proc.waitFor() != 0) {
+        println "python3 PK3 build failed, using zip tool: ${outText}"
+        if (pk3Asset.exists()) pk3Asset.delete()
+        def zb = new ProcessBuilder("zip", "-r", "-q", pk3Asset.absolutePath, ".")
+        zb.directory(resourcesDir)
+        def zproc = zb.start()
+        zproc.outputStream.close()
+        def zout = zproc.inputStream.getText("UTF-8")
+        if (zproc.waitFor() != 0)
+            throw new GradleException("Could not build SurrealEngine.pk3: python3: ${outText} zip: ${zout}")
+    }
+}
+
 android {
     namespace 'org.surrealengine.xcomenforcer'
     compileSdk 35
@@ -14,9 +49,9 @@ android {
         versionCode 1
         versionName '0.1'
 
-        // The engine has no 32-bit or x86 path yet. One ABI keeps the APK small.
+        // arm64 for real phones, x86_64 for the Limrun x86_64 emulator.
         ndk {
-            abiFilters 'arm64-v8a'
+            abiFilters 'arm64-v8a', 'x86_64'
         }
 
         externalNativeBuild {

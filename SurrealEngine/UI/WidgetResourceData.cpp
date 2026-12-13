@@ -5,6 +5,7 @@
 #include <miniz.h>
 #include "Utils/Exception.h"
 #include <cstdlib>
+#include <cctype>
 #include <string>
 #include <surrealwidgets/core/theme.h>
 #include <surrealwidgets/window/window.h>
@@ -14,31 +15,44 @@ class ResourceLoaderPK3 : public ResourceLoader
 public:
 	ResourceLoaderPK3()
 	{
-		const auto pk3PathStr = (fs::path{ OS::executable_path() } / "SurrealEngine.pk3").string();
-		mz_bool result = mz_zip_reader_init_file(&widgetResources, pk3PathStr.c_str(), 0);
-#ifndef WIN32
-		// On Linux, SurrealEngine.pk3 can additionally be put in some other folders given below.
-		if (!result)
-			result = mz_zip_reader_init_file(&widgetResources, "/usr/share/surrealengine/SurrealEngine.pk3", 0);
-		if (!result)
+		// On Android the Java side unpacks the PK3 from the APK assets into
+		// the app files folder, which it also sets as HOME. Look there first.
+		// The other paths are the desktop locations from before.
+		std::vector<std::string> candidates;
+		if (const char* home = std::getenv("HOME"))
 		{
-			char* home = std::getenv("HOME");
-			std::string directory = fs::path(home) / ".local/share/surrealengine";
-			char* xdg_data_home = std::getenv("XDG_DATA_HOME");
-			if (xdg_data_home != nullptr) {
-				directory = fs::path(xdg_data_home) / "surrealengine";
-			}
-			result = mz_zip_reader_init_file(&widgetResources, (fs::path(directory) / "SurrealEngine.pk3").c_str(), 0);
+			candidates.push_back((fs::path(home) / "SurrealEngine.pk3").string());
 		}
-		if (!result)
+		candidates.push_back((fs::path{ OS::executable_path() } / "SurrealEngine.pk3").string());
+#ifndef WIN32
+		candidates.push_back("/usr/share/surrealengine/SurrealEngine.pk3");
+		if (const char* home = std::getenv("HOME"))
 		{
-			char* home = std::getenv("HOME");
-			const std::string directory = fs::path(home) / ".surrealengine";
-			result = mz_zip_reader_init_file(&widgetResources, (fs::path(directory) / "SurrealEngine.pk3").c_str(), 0);
+			std::string directory = (fs::path(home) / ".local/share/surrealengine").string();
+			if (const char* xdg_data_home = std::getenv("XDG_DATA_HOME"))
+			{
+				directory = (fs::path(xdg_data_home) / "surrealengine").string();
+			}
+			candidates.push_back((fs::path(directory) / "SurrealEngine.pk3").string());
+			candidates.push_back((fs::path(home) / ".surrealengine" / "SurrealEngine.pk3").string());
 		}
 #endif
+		mz_bool result = MZ_FALSE;
+		std::string tried;
+		for (const auto& path : candidates)
+		{
+			if (!tried.empty())
+				tried += "; ";
+			tried += path;
+			result = mz_zip_reader_init_file(&widgetResources, path.c_str(), 0);
+			if (result)
+				break;
+		}
 		if (!result)
-			Exception::Throw("Could not open SurrealEngine.pk3");
+		{
+			mz_zip_reader_end(&widgetResources);
+			Exception::Throw("Could not open SurrealEngine.pk3 (tried: " + tried + ")");
+		}
 	}
 
 	~ResourceLoaderPK3()
@@ -67,25 +81,44 @@ public:
 private:
 	bool TryLoadWidgetFile(const std::string& name, std::vector<uint8_t>& buffer)
 	{
-		mz_bool result;
-		mz_zip_archive_file_stat stat;
-		mz_uint32 fileIndex;
-
 		buffer.clear();
 
-		result = mz_zip_reader_locate_file_v2(&widgetResources, name.c_str(), nullptr, 0, &fileIndex);
-		if (!result)
-			return false;
+		mz_uint32 fileIndex = 0;
+		if (!mz_zip_reader_locate_file_v2(&widgetResources, name.c_str(), nullptr, 0, &fileIndex))
+		{
+			// The fast search is case sensitive. Scan once, ignoring case,
+			// so noto/NotoSans-Regular.ttf also matches the lower case name.
+			bool found = false;
+			for (mz_uint32 i = 0; i < mz_zip_reader_get_num_files(&widgetResources); i++)
+			{
+				mz_zip_archive_file_stat stat = {};
+				if (!mz_zip_reader_file_stat(&widgetResources, i, &stat) || !stat.m_filename)
+					continue;
+				std::string entry = stat.m_filename;
+				std::string wanted = name;
+				for (char& c : entry) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+				for (char& c : wanted) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+				if (entry == wanted)
+				{
+					fileIndex = i;
+					found = true;
+					break;
+				}
+			}
+			if (!found)
+				return false;
+		}
 
-		result = mz_zip_reader_file_stat(&widgetResources, fileIndex, &stat);
-		if (!result)
+		mz_zip_archive_file_stat stat = {};
+		if (!mz_zip_reader_file_stat(&widgetResources, fileIndex, &stat))
 			return false;
 
 		buffer.resize(stat.m_uncomp_size);
-		result = mz_zip_reader_extract_file_to_mem(&widgetResources, name.c_str(), buffer.data(), buffer.size(), 0);
-		if (!result)
+		if (!buffer.empty() && !mz_zip_reader_extract_to_mem(&widgetResources, fileIndex, buffer.data(), buffer.size(), 0))
+		{
+			buffer.clear();
 			return false;
-
+		}
 		return true;
 	}
 
@@ -97,6 +130,8 @@ static std::unique_ptr<DisplayBackend> backend;
 void InitWidgetResources(const std::string& theme)
 {
 	backend = DisplayBackend::TryCreateBackend();
+	if (!backend)
+		Exception::Throw("No display backend is available (expected SDL2 on Android)");
 	DisplayBackend::Set(std::move(backend));
 
 	ResourceLoader::Set(std::make_unique<ResourceLoaderPK3>());

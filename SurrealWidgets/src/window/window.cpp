@@ -11,37 +11,51 @@ std::unique_ptr<DisplayWindow> DisplayWindow::Create(DisplayWindowHost* windowHo
 {
 	if (type == WidgetType::Child)
 		throw std::runtime_error("WidgetType.Child not allowed for DisplayWindow");
-	return DisplayBackend::Get()->Create(windowHost, type, owner, renderAPI);
+	DisplayBackend* backend = DisplayBackend::Get();
+	if (!backend)
+		throw std::runtime_error("No display backend is ready. Call InitWidgetResources before opening a window.");
+	return backend->Create(windowHost, type, owner, renderAPI);
+}
+
+namespace
+{
+	DisplayBackend* RequireBackend(const char* what)
+	{
+		DisplayBackend* backend = DisplayBackend::Get();
+		if (!backend)
+			throw std::runtime_error(std::string("No display backend is ready for ") + what);
+		return backend;
+	}
 }
 
 void DisplayWindow::ProcessEvents()
 {
-	DisplayBackend::Get()->ProcessEvents();
+	RequireBackend("ProcessEvents")->ProcessEvents();
 }
 
 void DisplayWindow::RunLoop()
 {
-	DisplayBackend::Get()->RunLoop();
+	RequireBackend("RunLoop")->RunLoop();
 }
 
 void DisplayWindow::ExitLoop()
 {
-	DisplayBackend::Get()->ExitLoop();
+	RequireBackend("ExitLoop")->ExitLoop();
 }
 
 void* DisplayWindow::StartTimer(int timeoutMilliseconds, std::function<void()> onTimer)
 {
-	return DisplayBackend::Get()->StartTimer(timeoutMilliseconds, onTimer);
+	return RequireBackend("StartTimer")->StartTimer(timeoutMilliseconds, onTimer);
 }
 
 void DisplayWindow::StopTimer(void* timerID)
 {
-	DisplayBackend::Get()->StopTimer(timerID);
+	RequireBackend("StopTimer")->StopTimer(timerID);
 }
 
 Size DisplayWindow::GetScreenSize()
 {
-	return DisplayBackend::Get()->GetScreenSize();
+	return RequireBackend("GetScreenSize")->GetScreenSize();
 }
 
 /////////////////////////////////////////////////////////////////////////////

@@ -55,6 +55,15 @@ if(ENABLE_SDL2)
 	endif()
 endif()
 
+# Android note: the top-level CMakeLists adds Thirdparty/SDL2 and sets
+# SDL2_FOUND=TRUE, but this find_package/pkg-config search then overwrites
+# SDL2_FOUND with an empty cache value. That removed the SDL2 sources and
+# -DUSE_SDL2, so no display backend was built. Restore the flag for Android.
+if(ANDROID AND NOT SDL2_FOUND AND TARGET SDL2::SDL2)
+	set(SDL2_FOUND TRUE)
+	message(STATUS "SurrealWidgets: SDL2 target exists on Android, enabling the SDL2 backend")
+endif()
+
 set(SURREALWIDGETS_SOURCES
 	src/core/canvas.cpp
 	src/core/font.cpp

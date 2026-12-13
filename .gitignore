@@ -17,3 +17,6 @@
 /.cppbuild
 /*.sln
 .DS_Store
+
+# PK3 built by Gradle into the APK assets
+/android/app/src/main/assets/SurrealEngine.pk3

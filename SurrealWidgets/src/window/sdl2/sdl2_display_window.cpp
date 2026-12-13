@@ -456,6 +456,9 @@ SDL2DisplayWindow* SDL2DisplayWindow::FindEventWindow(const SDL_Event& event)
 	case SDL_MOUSEBUTTONDOWN:      windowID = event.button.windowID; break;
 	case SDL_MOUSEWHEEL:           windowID = event.wheel.windowID;  break;
 	case SDL_MOUSEMOTION:          windowID = event.motion.windowID; break;
+	case SDL_FINGERDOWN:
+	case SDL_FINGERUP:
+	case SDL_FINGERMOTION:       windowID = event.tfinger.windowID; break;
 	case SDL_CONTROLLERBUTTONUP:   break; // use last event
 	case SDL_CONTROLLERBUTTONDOWN: break; // use last event
 	default:
@@ -502,6 +505,9 @@ void SDL2DisplayWindow::DispatchEvent(const SDL_Event& event)
 	case SDL_MOUSEBUTTONDOWN:      window->OnMouseButtonDown(event.button);  break;
 	case SDL_MOUSEWHEEL:           window->OnMouseWheel     (event.wheel);   break;
 	case SDL_MOUSEMOTION:          window->OnMouseMotion    (event.motion);  break;
+	case SDL_FINGERDOWN:           window->OnFingerDown     (event.tfinger);  break;
+	case SDL_FINGERUP:             window->OnFingerUp       (event.tfinger);  break;
+	case SDL_FINGERMOTION:         window->OnFingerMotion   (event.tfinger);  break;
 	case SDL_CONTROLLERBUTTONUP:   window->OnJoyButtonUp    (event.cbutton); break;
 	case SDL_CONTROLLERBUTTONDOWN: window->OnJoyButtonDown  (event.cbutton); break;
 	default:
@@ -627,6 +633,29 @@ void SDL2DisplayWindow::OnMouseMotion(const SDL_MouseMotionEvent& event)
 	else
 	{
 		WindowHost->OnWindowMouseMove(GetMousePos(event));
+	}
+}
+
+void SDL2DisplayWindow::OnFingerDown(const SDL_TouchFingerEvent& event)
+{
+	WindowHost->OnWindowMouseDown(GetFingerPos(event), InputKey::LeftMouse);
+}
+
+void SDL2DisplayWindow::OnFingerUp(const SDL_TouchFingerEvent& event)
+{
+	WindowHost->OnWindowMouseUp(GetFingerPos(event), InputKey::LeftMouse);
+}
+
+void SDL2DisplayWindow::OnFingerMotion(const SDL_TouchFingerEvent& event)
+{
+	if (CursorLocked)
+	{
+		double uiscale = GetDpiScale();
+		WindowHost->OnWindowRawMouseMove((int)(event.dx * uiscale), (int)(event.dy * uiscale));
+	}
+	else
+	{
+		WindowHost->OnWindowMouseMove(GetFingerPos(event));
 	}
 }
 

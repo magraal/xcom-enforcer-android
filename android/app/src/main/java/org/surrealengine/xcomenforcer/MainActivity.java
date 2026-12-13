@@ -24,6 +24,7 @@ import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -35,7 +36,9 @@ import android.widget.Toast;
 import org.libsdl.app.SDLActivity;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
@@ -81,6 +84,34 @@ public class MainActivity extends SDLActivity {
     // The log text that the Save log button writes to a file.
     private String pendingLogToSave = "";
 
+    /**
+     * Copies SurrealEngine.pk3 from the APK assets to the app files folder.
+     * The APK cannot be read as a normal folder by the native engine, so the
+     * loader looks for the copied file in HOME (the files folder).
+     */
+    private void unpackWidgetResources() {
+        File target = new File(getFilesDir(), "SurrealEngine.pk3");
+        try {
+            if (target.exists() && target.length() > 0) {
+                return;
+            }
+            InputStream in = getAssets().open("SurrealEngine.pk3");
+            OutputStream out = new FileOutputStream(target);
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                out.write(buffer, 0, read);
+            }
+            in.close();
+            out.close();
+            Log.i(TAG, "Unpacked SurrealEngine.pk3: " + target.getAbsolutePath()
+                    + " (" + target.length() + " bytes)");
+        } catch (Exception e) {
+            // The native loader logs every path it tried when the file is missing.
+            Log.e(TAG, "Could not unpack SurrealEngine.pk3 from assets", e);
+        }
+    }
+
     /** Returns the last error lines of the engine as plain text. */
     private static native String nativeGetRecentLog(int maxLines);
 
@@ -88,7 +119,9 @@ public class MainActivity extends SDLActivity {
     protected String[] getArguments() {
         // The engine writes its config next to HOME. The app folder is always
         // writable, so it is a better place than the game folder.
+        // HOME also tells the native loader where SurrealEngine.pk3 is.
         SDLActivity.nativeSetenv("HOME", getFilesDir().getAbsolutePath());
+        unpackWidgetResources();
 
         String dir = getGameDir(this);
 

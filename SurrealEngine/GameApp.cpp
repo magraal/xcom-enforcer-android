@@ -57,15 +57,20 @@ int GameApp::main(Array<std::string> args)
 #ifdef __ANDROID__
 int GameApp::runDirect(Array<std::string> args)
 {
-	// The widget theme comes from SurrealEngine.pk3, which is not in the APK.
-	// The game itself does not need it, so a missing file is not fatal here.
+	// The engine needs widget resources (PK3) and a display backend before it
+	// can open a window. Without them DisplayWindow::Create crashes. Stop with
+	// a readable message instead of going on with a null backend.
 	try
 	{
 		InitWidgetResources("dark");
 	}
 	catch (const std::exception& e)
 	{
-		LogErrorToLogcat(std::string("Widget resources not loaded: ") + e.what());
+		std::string message = std::string("The game UI could not start: ") + e.what();
+		LogErrorToLogcat(message);
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "X-COM: Enforcer", message.c_str(), nullptr);
+		for (;;)
+			SDL_Delay(1000);
 	}
 
 	try

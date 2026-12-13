@@ -16,6 +16,12 @@ namespace X11DPI
 
 SDL2DisplayBackend::SDL2DisplayBackend()
 {
+#ifdef __ANDROID__
+	// A finger tap must act as a mouse click in menus and widgets.
+	// SDL can also discard the touch, so set both hints before SDL_Init.
+	SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+	SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "1");
+#endif
 	int result = SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS | SDL_INIT_JOYSTICK | SDL_INIT_GAMECONTROLLER);
 	if (result != 0)
 		throw std::runtime_error(std::string("Unable to initialize SDL:") + SDL_GetError());
