@@ -13,8 +13,7 @@ What is wired up:
   surface and the input events. A tap becomes a mouse click.
 - **Renderer:** the Vulkan device. The default render device is Vulkan.
 - **Audio:** OpenAL Soft, built for Android.
-- **Game data:** read from
-  `/sdcard/Android/data/org.surrealengine.xcomenforcer/files/Enforcer`.
+- **Game data:** read from `/sdcard/Enforcer`.
 - **Touch bar:** two buttons in the top left corner. `ESC` sends the Escape
   key, which opens and closes the game menu. `DATA` shows the game-data path
   and opens a folder picker.
@@ -31,11 +30,12 @@ an emulator. The first run on a device will show what still fails.
 
 ## Install
 
-1. Copy the GOG install into the app folder:
-   `/sdcard/Android/data/org.surrealengine.xcomenforcer/files/Enforcer`
+1. Copy the GOG install into `/sdcard/Enforcer`
    The folder must hold `System`, `Maps`, `Textures`, `Sounds` and `Music`.
 2. Install `app-debug.apk` (`adb install -r app-debug.apk`).
-3. Start the app. It opens the first mission.
+3. Start the app. Give it "All files access" when it asks, so it can read
+   `/sdcard/Enforcer`.
+4. The app opens the first mission.
 
 ## Build
 

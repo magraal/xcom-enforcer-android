@@ -14,8 +14,8 @@ static std::string BuildStatus()
 	text += "- Vulkan or OpenGL ES render path check\n";
 	text += "- Android audio driver (OpenAL is built for desktop only)\n";
 	text += "- Game data storage and picker\n\n";
-	text += "Game data goes in the app folder:\n";
-	text += "/sdcard/Android/data/org.surrealengine.xcomenforcer/files/Enforcer\n";
+	text += "Game data goes in the shared storage folder:\n";
+	text += "/sdcard/Enforcer\n";
 	text += "Copy the GOG install there (System, Maps, Textures, Sounds, Music).\n";
 	return text;
 }

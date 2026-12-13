@@ -60,6 +60,20 @@ public class MainActivity extends SDLActivity {
     protected void onCreate(android.os.Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         addTouchButtons();
+        askFolderAccessAtStart();
+    }
+
+    /** The game data is in /sdcard/Enforcer, so the app needs all-files access. */
+    private void askFolderAccessAtStart() {
+        if (!needsFolderPermission())
+            return;
+        new AlertDialog.Builder(this)
+            .setTitle("Folder access")
+            .setMessage("The game reads its data from " + defaultGameDir(this)
+                + ". Android 11 and newer need the \"All files access\" permission for this folder. Give the app that permission.")
+            .setPositiveButton("Open settings", (d, w) -> openFolderPermission())
+            .setNegativeButton("Later", null)
+            .show();
     }
 
     /** Folder the app reads the game data from. */
@@ -71,11 +85,10 @@ public class MainActivity extends SDLActivity {
         return defaultGameDir(context);
     }
 
+    /** The game data folder on the shared storage: /sdcard/Enforcer. */
     static String defaultGameDir(Context context) {
-        File base = context.getExternalFilesDir(null);
-        if (base == null)
-            base = context.getFilesDir();
-        return new File(base, "Enforcer").getAbsolutePath();
+        return new File(android.os.Environment.getExternalStorageDirectory(), "Enforcer")
+            .getAbsolutePath();
     }
 
     private static boolean hasGameData(String dir) {
