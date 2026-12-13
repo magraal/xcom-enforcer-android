@@ -4,9 +4,13 @@ project(SurrealEngine)
 
 add_subdirectory(Thirdparty/openmpt)
 add_subdirectory(SurrealGPU)
+if(ANDROID)
+	add_subdirectory(Thirdparty/SDL2 EXCLUDE_FROM_ALL)
+	set(SDL2_FOUND TRUE)
+endif()
 add_subdirectory(SurrealWidgets)
 
-if (WIN32 OR APPLE)
+if (WIN32 OR APPLE OR ANDROID)
 	add_subdirectory(Thirdparty/openal-soft)
 endif()
 
@@ -174,8 +178,6 @@ set(SURREALCOMMON_SOURCES
 	SurrealEngine/Audio/AudioPlayer/AudioPlayer.h
 	SurrealEngine/Audio/AudioPlayer/WindowsAudioPlayer.cpp
 	SurrealEngine/Audio/AudioPlayer/WindowsAudioPlayer.h
-	SurrealEngine/Audio/AudioPlayer/AlsaAudioPlayer.cpp
-	SurrealEngine/Audio/AudioPlayer/AlsaAudioPlayer.h
 	SurrealEngine/Audio/AudioPlayer/AudioMixer.cpp
 	SurrealEngine/Audio/AudioPlayer/AudioMixer.h
 	SurrealEngine/Audio/AudioPlayer/AudioMixerImpl.cpp
@@ -909,6 +911,11 @@ set(SURREALCOMMON_SOURCES
 	SurrealEngine/Compiler/Typesystem/ValueType.h
 )
 
+set(SURREALCOMMON_ALSA_SOURCES
+	SurrealEngine/Audio/AudioPlayer/AlsaAudioPlayer.cpp
+	SurrealEngine/Audio/AudioPlayer/AlsaAudioPlayer.h
+)
+
 set(SURREALCOMMON_WIN32_SOURCES
 	SurrealEngine/SurrealEngine.natvis
 	SurrealEngine/Utils/ComPtr.h
@@ -1128,6 +1135,9 @@ include_directories(SurrealEngine SurrealWidgets/include Thirdparty SurrealGPU/i
 
 if(NOT APPLE AND SDL2_FOUND)
 	include_directories(SurrealEngine ${SDL2_INCLUDE_DIRS})
+	if(ANDROID)
+		include_directories(Thirdparty/SDL2/include)
+	endif()
 	if (NOT DEFINED USE_SDL2)
 		add_definitions(-DUSE_SDL2)
 	endif()
@@ -1141,6 +1151,12 @@ if(WIN32)
 	set(SURREALCOMMON_LIBS ${SURREALCOMMON_LIBS} ${SURREALCOMMON_WIN32_LIBS})
 	set(THIRDPARTY_SOURCES ${THIRDPARTY_SOURCES} ${THIRDPARTY_WIN32_SOURCES})
 	add_definitions(-DUNICODE -D_UNICODE -D_CRT_SECURE_NO_WARNINGS)
+elseif(ANDROID)
+	set(SURREALCOMMON_SOURCES ${SURREALCOMMON_SOURCES})
+	set(SURREALCOMMON_LIBS ${SURREALCOMMON_LIBS} ${CMAKE_DL_LIBS} log android vulkan EGL OpenAL::OpenAL)
+	set(THIRDPARTY_SOURCES ${THIRDPARTY_SOURCES} ${THIRDPARTY_UNIX_SOURCES})
+	add_definitions(-DUNIX -D_UNIX)
+	add_link_options(-pthread)
 elseif(APPLE)
 	set(SURREALCOMMON_SOURCES ${SURREALCOMMON_SOURCES} ${SURREALCOMMON_UNIX_SOURCES})
 	set(THIRDPARTY_SOURCES ${THIRDPARTY_SOURCES} ${THIRDPARTY_UNIX_SOURCES})
@@ -1154,7 +1170,7 @@ elseif(HAIKU)
 	add_definitions(-DUNIX -D_UNIX)
 	add_link_options(-pthread)
 else()
-	set(SURREALCOMMON_SOURCES ${SURREALCOMMON_SOURCES})
+	set(SURREALCOMMON_SOURCES ${SURREALCOMMON_SOURCES} ${SURREALCOMMON_ALSA_SOURCES})
 	set(SURREALCOMMON_LIBS ${SURREALCOMMON_LIBS} ${SURREALCOMMON_UNIX_LIBS} ${CMAKE_DL_LIBS} -lasound)
 	set(THIRDPARTY_SOURCES ${THIRDPARTY_SOURCES} ${THIRDPARTY_UNIX_SOURCES})
 	add_definitions(-DUNIX -D_UNIX)
@@ -1179,17 +1195,24 @@ add_library(SurrealCommon STATIC ${SURREALCOMMON_SOURCES} ${THIRDPARTY_SOURCES})
 set_target_properties(SurrealCommon PROPERTIES CXX_STANDARD 20)
 target_precompile_headers(SurrealCommon PRIVATE $<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_SOURCE_DIR}/SurrealEngine/Precomp.h>)
 
-add_executable(SurrealEngine WIN32 MACOSX_BUNDLE ${SURREALENGINE_SOURCES})
-target_link_libraries(SurrealEngine SurrealCommon ${SURREALCOMMON_LIBS})
-set_target_properties(SurrealEngine PROPERTIES CXX_STANDARD 20)
+if(ANDROID)
+	# The APK loads this library through SDLActivity.
+	add_library(main SHARED ${SURREALENGINE_SOURCES} SurrealEngine/MainAndroid.cpp)
+	target_link_libraries(main SurrealCommon ${SURREALCOMMON_LIBS} SDL2::SDL2 SDL2::SDL2main)
+	set_target_properties(main PROPERTIES CXX_STANDARD 20)
+else()
+	add_executable(SurrealEngine WIN32 MACOSX_BUNDLE ${SURREALENGINE_SOURCES})
+	target_link_libraries(SurrealEngine SurrealCommon ${SURREALCOMMON_LIBS})
+	set_target_properties(SurrealEngine PROPERTIES CXX_STANDARD 20)
 
-add_executable(SurrealEditor WIN32 MACOSX_BUNDLE ${SURREALEDITOR_SOURCES})
-target_link_libraries(SurrealEditor SurrealCommon ${SURREALCOMMON_LIBS})
-set_target_properties(SurrealEditor PROPERTIES CXX_STANDARD 20)
+	add_executable(SurrealEditor WIN32 MACOSX_BUNDLE ${SURREALEDITOR_SOURCES})
+	target_link_libraries(SurrealEditor SurrealCommon ${SURREALCOMMON_LIBS})
+	set_target_properties(SurrealEditor PROPERTIES CXX_STANDARD 20)
 
-add_executable(SurrealDebugger ${SURREALDEBUGGER_SOURCES})
-target_link_libraries(SurrealDebugger SurrealCommon ${SURREALCOMMON_LIBS})
-set_target_properties(SurrealDebugger PROPERTIES CXX_STANDARD 20)
+	add_executable(SurrealDebugger ${SURREALDEBUGGER_SOURCES})
+	target_link_libraries(SurrealDebugger SurrealCommon ${SURREALCOMMON_LIBS})
+	set_target_properties(SurrealDebugger PROPERTIES CXX_STANDARD 20)
+endif()
 
 function( create_zip_source_groups FOLDER_NAME ZIP_DIR )
 	file(GLOB ZIP_SRCS ${ZIP_DIR}/*)
@@ -1246,6 +1269,7 @@ set(ZIPDIR_SOURCES
 	Thirdparty/miniz/miniz.h
 )
 
+if(NOT ANDROID)
 add_executable(zipdir ${ZIPDIR_SOURCES})
 set_target_properties(zipdir PROPERTIES CXX_STANDARD 20)
 set_target_properties(zipdir PROPERTIES C_STANDARD 17)
@@ -1302,3 +1326,4 @@ endif()
 install(TARGETS SurrealEngine RUNTIME DESTINATION bin BUNDLE DESTINATION app)
 install(TARGETS SurrealEditor RUNTIME DESTINATION bin BUNDLE DESTINATION app)
 install(TARGETS SurrealDebugger RUNTIME DESTINATION bin)
+endif()

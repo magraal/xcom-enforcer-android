@@ -6,6 +6,14 @@ inline void* AlignedAlloc(std::size_t alignment, std::size_t size)
 {
 #ifdef _MSC_VER
 	return _aligned_malloc(size, alignment);
+#elif defined(__ANDROID__)
+	// Bionic only has aligned_alloc from API 28 on.
+	if (alignment < sizeof(void*))
+		alignment = sizeof(void*);
+	void* ptr = nullptr;
+	if (posix_memalign(&ptr, alignment, size) != 0)
+		return nullptr;
+	return ptr;
 #else
 	// std::aligned_alloc requires an alignment accepted by the platform and a
 	// size that is an exact multiple of that alignment. Also, macOS refuse

@@ -4,62 +4,54 @@ This folder holds the Android build of the X-COM: Enforcer port.
 
 ## State
 
-The APK builds and installs. It does **not** run the game yet.
-It shows a status screen that lists what is still missing.
+The APK now contains the real engine. It builds the whole engine for arm64 with
+SDL2, Vulkan and OpenAL Soft, and starts it from `MainActivity`.
 
-The native library `libsurrealengine_android.so` is an empty shell today. The
-engine itself does not compile for Android yet: the configure step stops at
-`SurrealWidgets/CMakeLists.txt:22` because Android has no desktop OpenGL
-library. Android needs EGL and OpenGL ES, or Vulkan.
+What is wired up:
 
-## What the APK does today
+- **Window and input:** SDL2 for Android. SDLActivity makes the window, the
+  surface and the input events. A tap becomes a mouse click.
+- **Renderer:** the Vulkan device. The default render device is Vulkan.
+- **Audio:** OpenAL Soft, built for Android.
+- **Game data:** read from
+  `/sdcard/Android/data/org.surrealengine.xcomenforcer/files/Enforcer`.
+- **Start:** the app starts the first mission (`Map00`) directly, because the
+  game menu needs the ESC key and a touch screen has no keys.
 
-- Starts a full screen landscape activity.
-- Loads the native library and shows the port status.
-- Tells the user where to put the GOG install.
+Not checked yet: the APK was built here, but it was not started on a phone or
+an emulator. The first run on a device will show what still fails.
+
+## Install
+
+1. Copy the GOG install into the app folder:
+   `/sdcard/Android/data/org.surrealengine.xcomenforcer/files/Enforcer`
+   The folder must hold `System`, `Maps`, `Textures`, `Sounds` and `Music`.
+2. Install `app-debug.apk` (`adb install -r app-debug.apk`).
+3. Start the app. It opens the first mission.
 
 ## Build
 
-You need:
-
-- JDK 17
-- Android SDK with platform 35 and build-tools 35
-- Android NDK 27.2.12479018
-- CMake 3.22.1 (the SDK installs it on the first build)
-
-Set the SDK path in `android/local.properties`:
-
-```
-sdk.dir=/path/to/Android/Sdk
-```
-
-Then build:
+You need JDK 17, Android SDK platform 35, build-tools 35, NDK 27.2.12479018 and
+CMake 3.22.1.
 
 ```
 cd android
-./gradlew assembleDebug      # or: gradle assembleDebug
+echo "sdk.dir=/path/to/Android/Sdk" > local.properties
+./gradlew assembleDebug
 ```
 
 The APK is at `android/app/build/outputs/apk/debug/app-debug.apk`.
 
-Install it with `adb install -r app-debug.apk`.
+Only `arm64-v8a` is built. The device needs Vulkan (Android 7 or newer).
 
-Only `arm64-v8a` is built. Add other ABIs in `app/build.gradle` if needed.
+## Known gaps
 
-## What is still missing for a playable APK
-
-1. **Window and input.** `SurrealWidgets` has an SDL2 backend. Build SDL2 for
-   Android and use it. A touch screen and a game pad must map to the keys the
-   game wants.
-2. **Render path.** The OpenGL device uses desktop GL 3.2. Either add a GLES
-   path or make the Vulkan device the Android default.
-3. **Audio.** The engine links the system OpenAL on Linux. Android has no
-   OpenAL, so `Thirdparty/openal-soft` must build for Android too.
-4. **Game data.** The GOG data is many files. The user copies it to
-   `/sdcard/Android/data/org.surrealengine.xcomenforcer/files/Enforcer`, or the
-   app unpacks it on first start. Do not put the game data in the APK.
-5. **Engine entry point.** `MainGame.cpp` starts `GameApp`. The APK needs a JNI
-   entry that starts the same code on a background thread.
+1. The menu cannot be used without a keyboard. A touch keyboard or a key bar is
+   needed for ESC and the other keys.
+2. The widget theme file `SurrealEngine.pk3` is not in the APK. The game does
+   not need it, but the launcher and the message dialogs do.
+3. The game data must be copied by hand.
+4. No game pad or on-screen controls yet.
 
 ## Game data
 

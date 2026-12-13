@@ -131,6 +131,11 @@ int Exception::CaptureStackFrames(std::ostringstream& sstream, int maxframes)
 
 
 /////////////////////////////////////////////////////////////////////
+#elif defined(__ANDROID__)
+
+	// Android has no execinfo.h. The crash report only shows the message.
+	return 0;
+
 #elif defined __linux__ || defined __OpenBSD__ || defined __APPLE__
 
 	if (maxframes <= 0)

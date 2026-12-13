@@ -10,18 +10,21 @@ The engine runs the game on Linux. The first mission, `Map00`, loads and plays:
 third-person camera, HUD, health, ammo and the Laser Rifle are drawn, and the
 arrow keys move the player.
 
-The Android APK is not playable yet. It starts, loads the native library and shows
-a status screen. The reason is that the engine has no Android window, input,
-renderer or audio path yet.
+The Android APK now holds the real engine. It builds the whole engine for
+arm64 with SDL2, Vulkan and OpenAL Soft, and starts the first mission. It was
+built here, but it was not started on a phone or an emulator yet.
 
 | Part | Linux | Android |
 | --- | --- | --- |
-| Engine core and game code | works | builds only the app shell |
-| First mission | plays | not yet |
-| Window and input | X11 | missing (needs SDL2 or a native surface) |
-| Renderer | OpenGL 3.2 | missing (needs OpenGL ES or Vulkan) |
-| Audio | OpenAL | missing |
-| Game data | from the game folder | not wired up |
+| Engine core and game code | works | builds |
+| First mission | plays | starts on launch (not tested on a device) |
+| Window and input | X11 | SDL2, tap is a mouse click |
+| Renderer | OpenGL 3.2 | Vulkan |
+| Audio | OpenAL | OpenAL Soft |
+| Game data | from the game folder | from the app folder, copied by hand |
+
+See [android/README.md](android/README.md) for the install steps and the known
+gaps. The menu needs a keyboard, so the app starts `Map00` directly.
 
 ## Get the APK
 

@@ -12,13 +12,13 @@ std::unique_ptr<AudioPlayer> AudioPlayer::Create(std::unique_ptr<AudioSource> so
 	return std::make_unique<WindowsAudioPlayer>(std::move(source));
 }
 
-#elif defined(__APPLE__)
+#elif defined(__APPLE__) || defined(__ANDROID__)
 
 #include <stdexcept>
 
 std::unique_ptr<AudioPlayer> AudioPlayer::Create(std::unique_ptr<AudioSource> source)
 {
-	throw std::runtime_error("Apple backend does not have AudioPlayer");
+	throw std::runtime_error("This platform does not have an AudioPlayer backend");
 }
 
 #else
