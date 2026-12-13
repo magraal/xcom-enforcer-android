@@ -82,6 +82,10 @@ public class MainActivity extends SDLActivity {
     // settings screen the app restarts, so the engine can read the folder.
     private boolean startedWithoutFolderAccess;
 
+    // True when the engine must not start yet, because access or data
+    // is missing. SDLActivity checks this before it starts SDL_main.
+    private boolean holdGameStart;
+
     // The log text that the Save log button writes to a file.
     private String pendingLogToSave = "";
 
@@ -142,6 +146,7 @@ public class MainActivity extends SDLActivity {
 
     @Override
     protected void onCreate(android.os.Bundle savedInstanceState) {
+        holdGameStart = needsFolderPermission() || !hasGameData(getGameDir(this));
         super.onCreate(savedInstanceState);
         sInstance = this;
         startedWithoutFolderAccess = needsFolderPermission();
@@ -151,11 +156,27 @@ public class MainActivity extends SDLActivity {
         showFolderProblemAtStart();
     }
 
+    /**
+     * SDLActivity calls this before it starts the native game.
+     * While access or game data is missing, the game does not start.
+     * The folder screen on top shows the fix. After the fix the app
+     * restarts and this returns true. A fast repeat restart is not
+     * the same process, so names and functions register only once.
+     */
+    @Override
+    public boolean shouldStartGame() {
+        if (needsFolderPermission() || !hasGameData(getGameDir(this)))
+            return false;
+        return !holdGameStart;
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
-        // The user gave the permission while the engine was already running.
+        // The user gave the permission while the start screen was shown.
         // Start the app again on the same folder so the engine can read it.
+        // The fast repeat restart ends the process, so the engine runs
+        // once per process and no table fills twice.
         if (startedWithoutFolderAccess && !needsFolderPermission()) {
             startedWithoutFolderAccess = false;
             restartApp();

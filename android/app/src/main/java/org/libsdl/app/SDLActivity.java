@@ -295,6 +295,17 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         return new String[0];
     }
 
+    /**
+     * Return false to keep the native game code from starting yet.
+     * The base activity returns true. An app that must check a
+     * permission or a data folder first overrides this method.
+     * While this returns false, no SDLMain thread starts, so the
+     * engine never runs with missing access or missing game data.
+     */
+    public boolean shouldStartGame() {
+        return true;
+    }
+
     public static void initialize() {
         // The static nature of the singleton and Android quirkyness force us to initialize everything here
         // Otherwise, when exiting the app and returning to it, these variables *keep* their pre exit values
@@ -703,6 +714,12 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
         // Try a transition to resumed state
         if (mNextNativeState == NativeState.RESUMED) {
+            // The app asks us to wait (for example for a folder
+            // permission). Do not start SDL_main yet. Stay in INIT
+            // state so the next resume or focus change retries.
+            if (mSingleton != null && !mSingleton.shouldStartGame()) {
+                return;
+            }
             if (mSurface.mIsSurfaceReady && mHasFocus && mIsResumedCalled) {
                 if (mSDLThread == null) {
                     // This is the entry point to the C app.
