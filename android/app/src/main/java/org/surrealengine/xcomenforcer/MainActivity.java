@@ -48,6 +48,10 @@ public class MainActivity extends SDLActivity {
     private static final String PREFS = "enforcer";
     private static final String KEY_GAME_DIR = "gameDir";
 
+    // True when the app started without "All files access". On return from the
+    // settings screen the app restarts, so the engine can read the folder.
+    private boolean startedWithoutFolderAccess;
+
     @Override
     protected String[] getArguments() {
         // The engine writes its config next to HOME. The app folder is always
@@ -59,21 +63,62 @@ public class MainActivity extends SDLActivity {
     @Override
     protected void onCreate(android.os.Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        startedWithoutFolderAccess = needsFolderPermission();
         addTouchButtons();
-        askFolderAccessAtStart();
+        showFolderProblemAtStart();
     }
 
-    /** The game data is in /sdcard/Enforcer, so the app needs all-files access. */
-    private void askFolderAccessAtStart() {
-        if (!needsFolderPermission())
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // The user gave the permission while the engine was already running.
+        // Start the app again on the same folder so the engine can read it.
+        if (startedWithoutFolderAccess && !needsFolderPermission()) {
+            startedWithoutFolderAccess = false;
+            restartApp();
+        }
+    }
+
+    /** Shows what blocks the game data, with a way to fix it. */
+    private void showFolderProblemAtStart() {
+        String dir = getGameDir(this);
+        if (needsFolderPermission()) {
+            new AlertDialog.Builder(this)
+                .setTitle("Folder access")
+                .setMessage("The game reads its data from " + dir
+                    + ". Android 11 and newer need the \"All files access\" permission for this folder. Tap Open settings, turn on All files access for this app, then come back.")
+                .setPositiveButton("Open settings", (d, w) -> openFolderPermission())
+                .setNegativeButton("Later", null)
+                .show();
+            return;
+        }
+        if (hasGameData(dir))
             return;
         new AlertDialog.Builder(this)
-            .setTitle("Folder access")
-            .setMessage("The game reads its data from " + defaultGameDir(this)
-                + ". Android 11 and newer need the \"All files access\" permission for this folder. Give the app that permission.")
-            .setPositiveButton("Open settings", (d, w) -> openFolderPermission())
-            .setNegativeButton("Later", null)
+            .setTitle("Game data not found")
+            .setMessage(dir + "\n\n" + dataStatus(dir))
+            .setPositiveButton("Choose folder", (d, w) -> browseForGameFolder())
+            .setNegativeButton("Close", null)
             .show();
+    }
+
+    /** Plain words for the state of the game data folder. */
+    private String dataStatus(String dir) {
+        if (needsFolderPermission())
+            return "The app has no \"All files access\" permission, so it cannot read this folder. Tap Open settings and turn it on.";
+        File folder = new File(dir);
+        if (!folder.exists())
+            return "This folder does not exist. Copy the game data here, or pick the folder that holds it.";
+        if (!folder.isDirectory())
+            return "This path is a file, not a folder.";
+        if (!folder.canRead())
+            return "Android does not let the app read this folder.";
+        String[] names = folder.list();
+        if (names == null)
+            return "The folder cannot be listed. Check the \"All files access\" permission.";
+        if (names.length == 0)
+            return "This folder is empty.";
+        return "This folder has no System or Maps sub folder. Pick the folder that holds them.";
     }
 
     /** Folder the app reads the game data from. */
@@ -145,10 +190,9 @@ public class MainActivity extends SDLActivity {
 
     private void showDataMenu() {
         String dir = getGameDir(this);
-        String state = hasGameData(dir) ? "Game data found." : "Game data not found here.";
         AlertDialog.Builder builder = new AlertDialog.Builder(this);
         builder.setTitle("Game data");
-        builder.setMessage(dir + "\n\n" + state);
+        builder.setMessage(dir + "\n\n" + dataStatus(dir));
         builder.setPositiveButton("Choose folder", (d, w) -> requestFolderAccess());
         builder.setNegativeButton("Send ESC", (d, w) -> sendEscape());
         builder.setNeutralButton("Close", null);
@@ -166,6 +210,11 @@ public class MainActivity extends SDLActivity {
             return;
         }
 
+        browseForGameFolder();
+    }
+
+    /** Opens the folder list at the current game folder, or at the phone storage. */
+    private void browseForGameFolder() {
         File start = new File(getGameDir(this));
         while (start != null && !start.isDirectory())
             start = start.getParentFile();
@@ -236,9 +285,7 @@ public class MainActivity extends SDLActivity {
         String path = dir.getAbsolutePath();
         getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_GAME_DIR, path).apply();
         if (!hasGameData(path)) {
-            Toast.makeText(this,
-                "No System or Maps folder here. The game needs the Enforcer data in this folder.",
-                Toast.LENGTH_LONG).show();
+            Toast.makeText(this, dataStatus(path), Toast.LENGTH_LONG).show();
         }
         restartApp();
     }
