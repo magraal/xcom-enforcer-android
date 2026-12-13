@@ -638,12 +638,18 @@ void SDL2DisplayWindow::OnMouseMotion(const SDL_MouseMotionEvent& event)
 
 void SDL2DisplayWindow::OnFingerDown(const SDL_TouchFingerEvent& event)
 {
-	WindowHost->OnWindowMouseDown(GetFingerPos(event), InputKey::LeftMouse);
+	Point pos = GetFingerPos(event);
+	// Move the cursor first. The menu uses the cursor position, not the
+	// mouse-down position argument.
+	WindowHost->OnWindowMouseMove(pos);
+	WindowHost->OnWindowMouseDown(pos, InputKey::LeftMouse);
 }
 
 void SDL2DisplayWindow::OnFingerUp(const SDL_TouchFingerEvent& event)
 {
-	WindowHost->OnWindowMouseUp(GetFingerPos(event), InputKey::LeftMouse);
+	Point pos = GetFingerPos(event);
+	WindowHost->OnWindowMouseMove(pos);
+	WindowHost->OnWindowMouseUp(pos, InputKey::LeftMouse);
 }
 
 void SDL2DisplayWindow::OnFingerMotion(const SDL_TouchFingerEvent& event)

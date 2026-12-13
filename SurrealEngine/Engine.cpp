@@ -134,8 +134,21 @@ void Engine::Run()
 	audiodev->InitDevice();
 	render = std::make_unique<RenderSubsystem>(window->GetRenderDevice());
 
-	if (engine->LaunchInfo.ue1Version > 219 && !client->StartupFullscreen)
+	// The script UWindow menus (WindowConsole) read the pointer position from
+	// WindowsMouseX/Y in RenderUWindow when this is set. Desktop fullscreen
+	// used relative mouse motion instead, so it stayed off -- but touch has
+	// no relative motion, and Android always runs fullscreen. Without it the
+	// menu MouseX/Y stay at 0,0 and every tap misses its button.
+	if (engine->LaunchInfo.ue1Version > 219)
 		viewport->bWindowsMouseAvailable() = true;
+
+#ifdef __ANDROID__
+	// Real FPS counter for the Enforcer Android build: timedemo stats
+	// (see DrawTimedemoStats), FPS line only. "timedemo 0" in the
+	// console turns it off again.
+	if (LaunchInfo.IsXComEnforcer())
+		render->ShowFpsOnly = true;
+#endif
 
 	window->LockCursor();
 
@@ -1142,6 +1155,7 @@ std::string Engine::ConsoleCommand(UObject* context, const std::string& commandl
 	else if (command == "timedemo" && args.size() == 2)
 	{
 		render->ShowTimedemoStats = args[1] == "1";
+		render->ShowFpsOnly = false;
 	}
 	else if (command == "stat" && args.size() == 2)
 	{
@@ -1663,6 +1677,28 @@ void Engine::OnWindowMouseMove(const Point& pos)
 	{
 		viewport->WindowsMouseX() = (float)(pos.x * window->GetDpiScale());
 		viewport->WindowsMouseY() = (float)(pos.y * window->GetDpiScale());
+
+		// Script UWindow menus (WindowConsole) keep their own MouseX/MouseY.
+		// RenderUWindow copies WindowsMouseX/Y into them only once per frame,
+		// so a tap (move+down in the same event batch, no dwell) would click
+		// at the stale position. Set them here so the click that follows in
+		// the same batch already sees the new position.
+		if (console && console->GetMemberProperty("MouseX"))
+		{
+			float mx = viewport->WindowsMouseX();
+			float my = viewport->WindowsMouseY();
+			if (auto* root = console->GetUObject("Root"))
+			{
+				UObject* rootObj = root;
+				if (rootObj->GetMemberProperty("GUIScale"))
+				{
+					float gs = rootObj->GetFloat("GUIScale");
+					if (gs > 0.0f) { mx /= gs; my /= gs; }
+				}
+			}
+			console->SetFloat("MouseX", mx);
+			console->SetFloat("MouseY", my);
+		}
 	}
 }
 

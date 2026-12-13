@@ -42,6 +42,9 @@ public:
 
 	bool ShowTimedemoStats = false;
 	bool ShowRenderStats = false;
+	// FPS only, no other numbers. On by default for Enforcer on Android
+	// (see Engine::Run); the "timedemo 0" console command turns it off.
+	bool ShowFpsOnly = false;
 	bool ShowAudioStats = false;
 	bool ShowCollisionDebug = false;
 

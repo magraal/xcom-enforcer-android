@@ -567,7 +567,12 @@ void RenderSubsystem::DrawTimedemoStats()
 		Array<std::string> lines;
 		Array<std::string> leftlines;
 
-		if (ShowRenderStats || ShowTimedemoStats || engine->LaunchInfo.IsDeusEx())
+		if (ShowFpsOnly && !ShowRenderStats && !ShowTimedemoStats && !engine->LaunchInfo.IsDeusEx())
+		{
+			// FPS only (Android Enforcer default): one line, top right.
+			lines.push_back(std::to_string(Canvas.fps) + " FPS");
+		}
+		else if (ShowRenderStats || ShowTimedemoStats || engine->LaunchInfo.IsDeusEx())
 		{
 			lines.push_back(std::to_string(Canvas.fps) + " FPS");
 			lines.push_back(std::to_string(engine->Level->Actors.size()) + " actors");

@@ -237,7 +237,15 @@ void UClass::LoadProperties(PropertyDataBlock* propertyBlock)
 					name = NameString(name.ToString() + "[" + std::to_string(arrayIndex) + "]");
 
 				std::string value;
-				if (AllFlags(prop->PropFlags, PropertyFlags::GlobalConfig))
+				// X-COM: Enforcer (Android): slot 0 always uses the fixed profile
+				// name, so the menu never asks the player to type one.
+				const bool enforcerSlot0 = (engine->LaunchInfo.gameExecutableName == "XCom"
+					|| engine->LaunchInfo.gameExecutableName == "Enforcer")
+					&& package->GetPackageName() == "XMenu" && Name == "NewCharacterWindow"
+					&& prop->Name == "SavedEnforcers" && arrayIndex == 0;
+				if (enforcerSlot0)
+					value = "(Name=\"Stableportgg\",Difficulty=0,CurrMap=0,MaxHealth=100)";
+				else if (AllFlags(prop->PropFlags, PropertyFlags::GlobalConfig))
 				{
 					if (UClass* outer = UObject::TryCast<UClass>(prop->Outer()))
 					{

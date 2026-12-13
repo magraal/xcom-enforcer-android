@@ -64,6 +64,7 @@ import java.util.Locale;
 public class MainActivity extends SDLActivity {
 
     private static final String TAG = "XComEnforcer";
+    private static MainActivity sInstance;
 
     private static final String PREFS = "enforcer";
     private static final String KEY_GAME_DIR = "gameDir";
@@ -142,9 +143,11 @@ public class MainActivity extends SDLActivity {
     @Override
     protected void onCreate(android.os.Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        sInstance = this;
         startedWithoutFolderAccess = needsFolderPermission();
         requestLegacyStoragePermission();
         addTouchButtons();
+        addControlButtons();
         showFolderProblemAtStart();
     }
 
@@ -296,6 +299,181 @@ public class MainActivity extends SDLActivity {
             getResources().getDisplayMetrics());
         params.setMargins(margin, margin, margin, margin);
         mLayout.addView(bar, params);
+    }
+
+    /**
+     * Touch controls for a mission. The game user bindings are:
+     * Up/Down/Left/Right arrows move, Space jumps, mouse click fires.
+     * Both arrow keys and WASD are sent, so the keys work with the
+     * default User.ini bindings and with a WASD layout.
+     * The right pad drag also turns the view when the mouse is locked:
+     * SDL sends the drag as mouse motion, which the engine reads as a turn.
+     */
+    private void addControlButtons() {
+        if (mLayout == null)
+            return;
+        int margin = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 10,
+            getResources().getDisplayMetrics());
+        int btn = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 52,
+            getResources().getDisplayMetrics());
+
+        // Movement pad, bottom left: forward, back, left, right.
+        android.widget.FrameLayout pad = new android.widget.FrameLayout(this);
+        pad.setAlpha(0.65f);
+        Button up = controlButton("\u2191");
+        Button down = controlButton("\u2193");
+        Button left = controlButton("\u2190");
+        Button right = controlButton("\u2192");
+        addKey(up, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_W);
+        addKey(down, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_S);
+        addKey(left, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_A);
+        addKey(right, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_D);
+        RelativeLayout.LayoutParams upP = new RelativeLayout.LayoutParams(btn, btn);
+        upP.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+        upP.addRule(RelativeLayout.CENTER_HORIZONTAL);
+        upP.setMargins(btn, 0, 0, btn);
+        pad.addView(up, upP);
+        RelativeLayout.LayoutParams downP = new RelativeLayout.LayoutParams(btn, btn);
+        downP.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+        downP.addRule(RelativeLayout.CENTER_HORIZONTAL);
+        downP.setMargins(btn, btn, 0, 0);
+        pad.addView(down, downP);
+        RelativeLayout.LayoutParams leftP = new RelativeLayout.LayoutParams(btn, btn);
+        leftP.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+        leftP.addRule(RelativeLayout.CENTER_VERTICAL);
+        leftP.setMargins(0, btn, 0, 0);
+        pad.addView(left, leftP);
+        RelativeLayout.LayoutParams rightP = new RelativeLayout.LayoutParams(btn, btn);
+        rightP.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+        rightP.addRule(RelativeLayout.CENTER_VERTICAL);
+        rightP.setMargins(btn * 2, btn, 0, 0);
+        pad.addView(right, rightP);
+        RelativeLayout.LayoutParams padP = new RelativeLayout.LayoutParams(btn * 3, btn * 2);
+        padP.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+        padP.addRule(RelativeLayout.ALIGN_PARENT_LEFT);
+        padP.setMargins(margin, 0, 0, margin);
+        mLayout.addView(pad, padP);
+
+        // Action buttons, bottom right: fire (tap = mouse click on the
+        // centre of the screen), jump, duck/crouch.
+        android.widget.FrameLayout acts = new android.widget.FrameLayout(this);
+        acts.setAlpha(0.65f);
+        Button fire = controlButton("FIRE");
+        Button jump = controlButton("JUMP");
+        Button duck = controlButton("DUCK");
+        fire.setOnClickListener(v -> tapCentre());
+        addKey(jump, KeyEvent.KEYCODE_SPACE, KeyEvent.KEYCODE_SPACE);
+        addKey(duck, KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_LEFT);
+        // Explicit positions in the FrameLayout. RelativeLayout rules inside
+        // a FrameLayout do nothing, so the buttons all sat on one spot.
+        int gap = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 4,
+            getResources().getDisplayMetrics());
+        android.widget.FrameLayout.LayoutParams fireP =
+            new android.widget.FrameLayout.LayoutParams(btn * 2, btn);
+        fireP.gravity = Gravity.BOTTOM | Gravity.RIGHT;
+        fireP.setMargins(0, 0, margin, margin + (btn + gap) * 2);
+        acts.addView(fire, fireP);
+        android.widget.FrameLayout.LayoutParams jumpP =
+            new android.widget.FrameLayout.LayoutParams(btn * 2, btn);
+        jumpP.gravity = Gravity.BOTTOM | Gravity.RIGHT;
+        jumpP.setMargins(0, 0, margin, margin + (btn + gap));
+        acts.addView(jump, jumpP);
+        android.widget.FrameLayout.LayoutParams duckP =
+            new android.widget.FrameLayout.LayoutParams(btn * 2, btn);
+        duckP.gravity = Gravity.BOTTOM | Gravity.RIGHT;
+        duckP.setMargins(0, 0, margin, margin);
+        acts.addView(duck, duckP);
+        RelativeLayout.LayoutParams actsP = new RelativeLayout.LayoutParams(btn * 2, btn * 3 + gap * 2);
+        actsP.addRule(RelativeLayout.ALIGN_PARENT_BOTTOM);
+        actsP.addRule(RelativeLayout.ALIGN_PARENT_RIGHT);
+        actsP.setMargins(0, 0, margin, margin);
+        mLayout.addView(acts, actsP);
+    }
+
+    private Button controlButton(String text) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setTextSize(15);
+        b.setGravity(Gravity.CENTER);
+        b.setTextColor(Color.WHITE);
+        b.setBackgroundColor(Color.argb(140, 0, 0, 0));
+        b.setMinimumWidth(0);
+        b.setMinimumHeight(0);
+        return b;
+    }
+
+    /** Holds a key while the button is pressed, releases it on release. */
+    private void addKey(Button button, int keyCode, int altKeyCode) {
+        button.setOnTouchListener((v, e) -> {
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                SDLActivity.onNativeKeyDown(keyCode);
+                if (altKeyCode != keyCode)
+                    SDLActivity.onNativeKeyDown(altKeyCode);
+                v.setPressed(true);
+                return true;
+            }
+            if (e.getActionMasked() == MotionEvent.ACTION_UP
+                    || e.getActionMasked() == MotionEvent.ACTION_CANCEL) {
+                SDLActivity.onNativeKeyUp(keyCode);
+                if (altKeyCode != keyCode)
+                    SDLActivity.onNativeKeyUp(altKeyCode);
+                v.setPressed(false);
+                return true;
+            }
+            return false;
+        });
+    }
+
+    /** One mouse click in the centre of the screen = fire. */
+    private void tapCentre() {
+        if (mLayout == null)
+            return;
+        int cx = mLayout.getWidth() / 2;
+        int cy = mLayout.getHeight() / 2;
+        injectTap(cx, cy);
+    }
+
+    /**
+     * Sends a tap to the SDL surface as a native touch event.
+     * Coordinates are in device pixels of the current view.
+     * This is the same call SDLSurface makes for a real finger tap.
+     */
+    public static void injectTap(float x, float y) {
+        try {
+            android.view.View view = getSdlView();
+            float w = (view != null && view.getWidth() > 0) ? view.getWidth() : 720f;
+            float h = (view != null && view.getHeight() > 0) ? view.getHeight() : 1616f;
+            float nx = x / w;
+            float ny = y / h;
+            SDLActivity.onNativeTouch(1, 1, MotionEvent.ACTION_DOWN, nx, ny, 1.0f);
+            SDLActivity.onNativeTouch(1, 1, MotionEvent.ACTION_UP, nx, ny, 1.0f);
+        } catch (Throwable e) {
+            Log.e(TAG, "injectTap failed", e);
+        }
+    }
+
+    private static android.view.View getSdlView() {
+        MainActivity activity = sInstance;
+        if (activity == null)
+            return null;
+        android.view.View best = null;
+        long bestArea = 0;
+        java.util.ArrayDeque<android.view.View> stack = new java.util.ArrayDeque<>();
+        stack.push(activity.getWindow().getDecorView());
+        while (!stack.isEmpty()) {
+            android.view.View v = stack.pop();
+            if (v instanceof android.view.ViewGroup) {
+                android.view.ViewGroup group = (android.view.ViewGroup) v;
+                for (int i = 0; i < group.getChildCount(); i++)
+                    stack.push(group.getChildAt(i));
+            }
+            long area = (long) v.getWidth() * (long) v.getHeight();
+            if (area > bestArea && v.getWidth() > 0) {
+                bestArea = area;
+                best = v;
+            }
+        }
+        return best;
     }
 
     private Button makeButton(String text) {

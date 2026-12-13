@@ -381,6 +381,8 @@ bool URootWindow::OnWindowMouseMove(const Point& pos)
 
 bool URootWindow::OnWindowMouseDown(const Point& pos, EInputKey key)
 {
+	// Sync cursor to the click point. A touch tap sends no move first.
+	{ float s = 1.0f / GetVirtualScale(); SetRootCursorPos(pos.x * s, pos.y * s); }
 	float relativeX = 0.0f, relativeY = 0.0f;
 	UWindow* focus = GetCursorFocus(relativeX, relativeY);
 
@@ -413,6 +415,7 @@ bool URootWindow::OnWindowMouseDoubleclick(const Point& pos, EInputKey key)
 
 bool URootWindow::OnWindowMouseUp(const Point& pos, EInputKey key)
 {
+	{ float s = 1.0f / GetVirtualScale(); SetRootCursorPos(pos.x * s, pos.y * s); }
 	float relativeX = 0.0f, relativeY = 0.0f;
 	UWindow* focus = GetCursorFocus(relativeX, relativeY);
 
