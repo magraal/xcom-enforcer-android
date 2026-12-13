@@ -9,7 +9,9 @@ on:
 jobs:
   build-apk:
     name: Build the debug APK
-    runs-on: ubuntu-latest
+    # Pin ubuntu-24.04: ubuntu-latest moved to ubuntu-26.04 in Nov 2026,
+    # and the 26.04 runner image broke this Gradle/CMake build.
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - name: Get the code
