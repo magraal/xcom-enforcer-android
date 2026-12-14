@@ -44,8 +44,15 @@ extern "C"
 GLRenderDevice::GLRenderDevice(Widget* InViewport)
 {
 	Viewport = InViewport;
+#ifdef __ANDROID__
+	// One fixed 4:3 game frame for every phone and every rotation. The present
+	// step scales it to the real surface, so the game UI keeps its own layout.
+	if (!Init(960, 720, true))
+		Exception::Throw("Could not init GLRenderDevice");
+#else
 	if (!Init(Viewport->GetNativePixelWidth(), Viewport->GetNativePixelHeight(), false))
 		Exception::Throw("Could not init GLRenderDevice");
+#endif
 }
 
 GLRenderDevice::~GLRenderDevice()
@@ -1162,6 +1169,7 @@ void GLRenderDevice::UnmapVertices()
 
 void GLRenderDevice::Lock(vec4 InFlashScale, vec4 InFlashFog, vec4 ScreenClear, uint8_t* InHitData, int* InHitSize)
 {
+#ifndef __ANDROID__
 	if (Viewport->GetNativePixelWidth() != CurrentSizeX || Viewport->GetNativePixelHeight() != CurrentSizeY)
 	{
 		if (!SetRes(Viewport->GetNativePixelWidth(), Viewport->GetNativePixelHeight(), CurrentFullscreen))
@@ -1169,6 +1177,12 @@ void GLRenderDevice::Lock(vec4 InFlashScale, vec4 InFlashFog, vec4 ScreenClear, 
 			Exception::Throw("Could not resize GLRenderDevice");
 		}
 	}
+#else
+	// Android keeps one fixed game frame (960x720) and the present step
+	// scales it to the real surface. Following the window size here made the
+	// scene buffer change with the display rotation while the game UI stayed
+	// at its own size, which cut the menus and moved the picture.
+#endif
 
 	nulltex = Textures->GetNullTexture();
 
