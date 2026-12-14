@@ -44,7 +44,7 @@ android {
 
     defaultConfig {
         applicationId 'org.surrealengine.xcomenforcer'
-        minSdk 24
+        minSdk 23
         targetSdk 35
         versionCode 1
         versionName '0.1'
@@ -85,6 +85,10 @@ android {
         }
         release {
             minifyEnabled false
+            shrinkResources false
+            ndk {
+                debugSymbolLevel 'SYMBOL_TABLE'
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -92,6 +96,9 @@ android {
         // One copy of each .so per ABI is enough; these reduce APK size a bit.
         jniLibs {
             useLegacyPackaging true
+        }
+        resources {
+            excludes += ['META-INF/*.kotlin_module']
         }
     }
 }

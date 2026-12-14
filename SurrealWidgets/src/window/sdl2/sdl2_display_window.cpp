@@ -684,10 +684,13 @@ void SDL2DisplayWindow::OnTimerEvent(const SDL_UserEvent& event)
 void SDL2DisplayWindow::CreateGLContext()
 {
 #ifdef __ANDROID__
-	// Android has OpenGL ES, not desktop OpenGL. A desktop core request
-	// makes context creation fail and glGetString return NULL, which the
-	// GL loader then read as a string and crashed. ES 3.0 is on all modern
-	// phones and on the test phone.
+	// Android has OpenGL ES, not desktop OpenGL. Try ES 3.0 first. If that
+	// fails (old phones), retry with ES 2.0 so GLRenderDevice still starts.
+	SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+	SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+	SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+	SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
@@ -698,6 +701,17 @@ void SDL2DisplayWindow::CreateGLContext()
 #endif
 
 	m_GLContext = SDL_GL_CreateContext(Handle.window);
+#ifdef __ANDROID__
+	if (!m_GLContext)
+	{
+		// GLES 2.0 fallback for old Android 6+ devices.
+		SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+		m_GLContext = SDL_GL_CreateContext(Handle.window);
+	}
+#endif
 }
 
 void SDL2DisplayWindow::MakeGLContextCurrent()

@@ -111,8 +111,23 @@ void GLRenderDevice::Exit()
 	ReleaseSceneBuffers();
 }
 
+static int ScaledSceneSize(int value)
+{
+#ifdef __ANDROID__
+	// Light default for phones: render at 0.8x on the GPU, keep UI crisp.
+	// Floor keeps tiny windows usable. At 1.0x this equals value.
+	if (value > 320)
+		value = (int)(value * 0.8f);
+#endif
+	return value;
+}
+
 void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 {
+#ifdef __ANDROID__
+	width = ScaledSceneSize(width);
+	height = ScaledSceneSize(height);
+#endif
 	multisample = std::max(multisample, 1);
 
 	if (SceneBuffers.Width == width && SceneBuffers.Height == height && multisample == SceneBuffers.Multisample && SceneBuffers.ColorBuffer && SceneBuffers.HitBuffer && SceneBuffers.PPHitBuffer && SceneBuffers.StagingHitBuffer && SceneBuffers.DepthBuffer && SceneBuffers.PPImage[0] && SceneBuffers.PPImage[1])
@@ -1253,7 +1268,7 @@ void GLRenderDevice::Unlock(bool Blit)
 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, SceneBuffers.PPFramebuffer[0]->Handle);
 		glDrawBuffer(GL_COLOR_ATTACHMENT0);
 		glReadBuffer(GL_COLOR_ATTACHMENT0);
-		glBlitFramebuffer(0, 0, CurrentSizeX, CurrentSizeY, 0, 0, CurrentSizeX, CurrentSizeY, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		glBlitFramebuffer(0, 0, SceneBuffers.Width, SceneBuffers.Height, 0, 0, CurrentSizeX, CurrentSizeY, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 
 		if (Bloom)
 		{
