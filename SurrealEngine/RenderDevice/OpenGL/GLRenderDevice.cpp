@@ -9,6 +9,24 @@
 #include "Packages/Engine/Resources/Level/UModel.h"
 #include <surrealwidgets/core/widget.h>
 #include <cmath>
+#ifdef __ANDROID__
+#include <android/log.h>
+#define GL_LOG(...) __android_log_print(ANDROID_LOG_INFO, "XComEnforcer", __VA_ARGS__)
+#else
+#define GL_LOG(...) ((void)0)
+#endif
+
+#ifdef __ANDROID__
+// glDrawBuffer and glReadBuffer are desktop GL entry points. Mesa raises
+// GL_INVALID_OPERATION (0x1282) when an ES context calls them, which broke
+// the present step ("Unlock failed"). The default framebuffer already draws
+// and reads GL_BACK, and a bound FBO already uses COLOR_ATTACHMENT0 by
+// default, so these calls are not needed on Android.
+#undef glDrawBuffer
+#undef glReadBuffer
+#define glDrawBuffer(x) ((void)0)
+#define glReadBuffer(x) ((void)0)
+#endif
 
 static Widget* InitGLWidget = nullptr;
 extern "C"
@@ -62,6 +80,7 @@ bool GLRenderDevice::Init(int NewX, int NewY, bool Fullscreen)
 			throw std::runtime_error("ogl_LoadFunctions failed");
 
 		LogMessage("GLInit: entry points loaded");
+		GL_LOG("GLInit: drawable %d x %d", Viewport->GetNativePixelWidth(), Viewport->GetNativePixelHeight());
 		CreateScenePass();
 		CreatePresentPass();
 		CreateBloomPass();
@@ -87,6 +106,7 @@ bool GLRenderDevice::Init(int NewX, int NewY, bool Fullscreen)
 
 bool GLRenderDevice::SetRes(int NewX, int NewY, bool Fullscreen)
 {
+	GL_LOG("SetRes %d x %d (drawable)", NewX, NewY);
 	CurrentSizeX = NewX;
 	CurrentSizeY = NewY;
 	CurrentFullscreen = Fullscreen;
@@ -113,12 +133,8 @@ void GLRenderDevice::Exit()
 
 static int ScaledSceneSize(int value)
 {
-#ifdef __ANDROID__
-	// Light default for phones: render at 0.8x on the GPU, keep UI crisp.
-	// Floor keeps tiny windows usable. At 1.0x this equals value.
-	if (value > 320)
-		value = (int)(value * 0.8f);
-#endif
+	// The scene buffer must match the viewport 1:1. Any other scale makes the
+	// blit resample the frame, and on GLES that shows up as a zoomed picture.
 	return value;
 }
 
@@ -172,7 +188,9 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	{
 		glBindTexture(GL_TEXTURE_2D, SceneBuffers.ColorBuffer->Handle);
 		SetDebugName(SceneBuffers.ColorBuffer, "SceneBuffers.ColorBuffer");
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_FLOAT, nullptr);
+		// OpenGL ES rejects a sized internal format with the wrong pixel type:
+		// GL_RGBA8 needs GL_UNSIGNED_BYTE, not GL_FLOAT (glError=0x1282).
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexImage2D(SceneBuffers.ColorBuffer) failed");
 	}
@@ -233,7 +251,7 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 		SceneBuffers.PPImage[i] = std::make_shared<GLTexture2D>();
 		glBindTexture(GL_TEXTURE_2D, SceneBuffers.PPImage[i]->Handle);
 		SetDebugName(SceneBuffers.PPImage[i], "SceneBuffers.PPImage");
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_FLOAT, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexImage2D(SceneBuffers.PPImage) failed");
 	}
@@ -282,14 +300,14 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 		level.VTexture = std::make_shared<GLTexture2D>();
 		glBindTexture(GL_TEXTURE_2D, level.VTexture->Handle);
 		SetDebugName(level.VTexture, "SceneBuffers.BlurLevels.VTexture");
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, bloomWidth, bloomHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, bloomWidth, bloomHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexImage2D(SceneBuffers.BlurLevels.VTexture) failed");
 
 		level.HTexture = std::make_shared<GLTexture2D>();
 		glBindTexture(GL_TEXTURE_2D, level.HTexture->Handle);
 		SetDebugName(level.HTexture, "SceneBuffers.BlurLevels.HTexture");
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, bloomWidth, bloomHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, bloomWidth, bloomHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexImage2D(SceneBuffers.BlurLevels.HTexture) failed");
 
@@ -1288,9 +1306,31 @@ void GLRenderDevice::Unlock(bool Blit)
 		glReadBuffer(GL_BACK);
 		glUseProgram(PresentPass.PresentProgram[presentShader]->Handle);
 
+		// Scale the game frame to the real surface and center it. The frame keeps
+		// its own aspect, so nothing is cropped on a widescreen phone.
+		int surfaceWidth = Viewport->GetSurfacePixelWidth();
+		int surfaceHeight = Viewport->GetSurfacePixelHeight();
+		if (surfaceWidth <= 0) surfaceWidth = CurrentSizeX;
+		if (surfaceHeight <= 0) surfaceHeight = CurrentSizeY;
+		float surfaceScale = std::min(surfaceWidth / (float)CurrentSizeX, surfaceHeight / (float)CurrentSizeY);
+		int presentWidth = std::max(1, (int)std::round(CurrentSizeX * surfaceScale));
+		int presentHeight = std::max(1, (int)std::round(CurrentSizeY * surfaceScale));
+
+		{
+			GLViewport clearViewport = {};
+			clearViewport.Width = (float)surfaceWidth;
+			clearViewport.Height = (float)surfaceHeight;
+			clearViewport.MaxDepth = 1.0f;
+			SetViewport(clearViewport);
+			glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+			glClear(GL_COLOR_BUFFER_BIT);
+		}
+
 		GLViewport viewport = {};
-		viewport.Width = (float)CurrentSizeX;
-		viewport.Height = (float)CurrentSizeY;
+		viewport.X = (float)((surfaceWidth - presentWidth) / 2);
+		viewport.Y = (float)((surfaceHeight - presentHeight) / 2);
+		viewport.Width = (float)presentWidth;
+		viewport.Height = (float)presentHeight;
 		viewport.MaxDepth = 1.0f;
 		SetViewport(viewport);
 

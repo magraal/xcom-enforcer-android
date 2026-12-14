@@ -3,6 +3,10 @@
 #include <vector>
 #include <string>
 #include <SDL2/SDL_vulkan.h>
+#include <SDL2/SDL_syswm.h>
+#ifdef __ANDROID__
+#include <android/native_window.h>
+#endif
 
 Uint32 SDL2DisplayWindow::PaintEventNumber = 0xffffffff;
 bool SDL2DisplayWindow::ExitRunLoop;
@@ -293,6 +297,38 @@ int SDL2DisplayWindow::GetPixelHeight() const
 	else
 		SDL_GL_GetDrawableSize(Handle.window, &w, &h);
 	return h;
+}
+
+// Real size of the Android surface. SDL_SetWindowSize only changes the SDL
+// window size on Android; the native window keeps the full screen size.
+int SDL2DisplayWindow::GetSurfacePixelWidth() const
+{
+#ifdef __ANDROID__
+	SDL_SysWMinfo info;
+	SDL_VERSION(&info.version);
+	if (SDL_GetWindowWMInfo(Handle.window, &info))
+	{
+		ANativeWindow* nativeWindow = info.info.android.window;
+		if (nativeWindow)
+			return ANativeWindow_getWidth(nativeWindow);
+	}
+#endif
+	return GetPixelWidth();
+}
+
+int SDL2DisplayWindow::GetSurfacePixelHeight() const
+{
+#ifdef __ANDROID__
+	SDL_SysWMinfo info;
+	SDL_VERSION(&info.version);
+	if (SDL_GetWindowWMInfo(Handle.window, &info))
+	{
+		ANativeWindow* nativeWindow = info.info.android.window;
+		if (nativeWindow)
+			return ANativeWindow_getHeight(nativeWindow);
+	}
+#endif
+	return GetPixelHeight();
 }
 
 double SDL2DisplayWindow::GetDpiScale() const

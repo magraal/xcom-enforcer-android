@@ -1625,9 +1625,17 @@ void Engine::OpenWindow()
 	if (!window)
 		window = GameWindow::Create(this);
 
+#ifdef __ANDROID__
+	// The game data asks for 640x480. Use 960x720 (same 4:3 layout, sharper);
+	// the renderer scales the frame to the real screen.
+	int width = 960;
+	int height = 720;
+	bool fullscreen = true;
+#else
 	int width = client->StartupFullscreen ? client->FullscreenViewportX : client->WindowedViewportX;
 	int height = client->StartupFullscreen ? client->FullscreenViewportY : client->WindowedViewportY;
 	bool fullscreen = client->StartupFullscreen;
+#endif
 
 	std::string versionString = !LaunchInfo.gameVersionString.empty() ? " (v" + LaunchInfo.gameVersionString + ")" : "";
 

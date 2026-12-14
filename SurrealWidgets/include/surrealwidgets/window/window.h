@@ -356,6 +356,11 @@ public:
 	virtual Size GetClientSize() const = 0;
 	virtual int GetPixelWidth() const = 0;
 	virtual int GetPixelHeight() const = 0;
+
+	// Size of the real drawing surface. On Android the SDL window can be
+	// smaller than the surface, so the renderer needs this to fill the screen.
+	virtual int GetSurfacePixelWidth() const { return GetPixelWidth(); }
+	virtual int GetSurfacePixelHeight() const { return GetPixelHeight(); }
 	virtual double GetDpiScale() const = 0;
 
 	virtual Point MapFromGlobal(const Point& pos) const = 0;

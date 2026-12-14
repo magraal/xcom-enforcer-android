@@ -1047,6 +1047,18 @@ int Widget::GetNativePixelHeight()
 	return w ? w->DispWindow->GetPixelHeight() : 0;
 }
 
+int Widget::GetSurfacePixelWidth()
+{
+	Widget* w = Window();
+	return w ? w->DispWindow->GetSurfacePixelWidth() : 0;
+}
+
+int Widget::GetSurfacePixelHeight()
+{
+	Widget* w = Window();
+	return w ? w->DispWindow->GetSurfacePixelHeight() : 0;
+}
+
 void Widget::SetStyleClass(const std::string& themeClass)
 {
 	if (StyleClass != themeClass)

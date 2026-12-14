@@ -180,6 +180,8 @@ public:
 	void* GetNativeHandle();
 	int GetNativePixelWidth();
 	int GetNativePixelHeight();
+	int GetSurfacePixelWidth();
+	int GetSurfacePixelHeight();
 
 	// Vulkan support:
 	std::vector<std::string> GetVulkanInstanceExtensions() { return Window()->DispWindow->GetVulkanInstanceExtensions(); }
