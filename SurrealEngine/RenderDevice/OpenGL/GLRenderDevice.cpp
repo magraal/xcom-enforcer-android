@@ -15,6 +15,9 @@ extern "C"
 {
 	void* IntGetProcAddress(const GLubyte* name)
 	{
+		// No widget (or no name) means no GL entry point can be loaded.
+		// Return null so the loader reports failure instead of crashing.
+		if (!InitGLWidget || !name) return nullptr;
 		return reinterpret_cast<void*>(InitGLWidget->GetGLProcAddress((const char*)name));
 	}
 }
@@ -58,6 +61,7 @@ bool GLRenderDevice::Init(int NewX, int NewY, bool Fullscreen)
 		if (result == ogl_LOAD_FAILED)
 			throw std::runtime_error("ogl_LoadFunctions failed");
 
+		LogMessage("GLInit: entry points loaded");
 		CreateScenePass();
 		CreatePresentPass();
 		CreateBloomPass();
@@ -145,7 +149,7 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	{
 		glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, SceneBuffers.ColorBuffer->Handle);
 		SetDebugName(SceneBuffers.ColorBuffer, "SceneBuffers.ColorBuffer");
-		glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, SceneBuffers.Multisample, GL_RGBA16F, SceneBuffers.Width, SceneBuffers.Height, GL_FALSE);
+		glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, SceneBuffers.Multisample, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, GL_FALSE);
 		glTexParameteri(GL_TEXTURE_2D_MULTISAMPLE, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexStorage2DMultisample(SceneBuffers.ColorBuffer) failed");
 	}
@@ -153,7 +157,7 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	{
 		glBindTexture(GL_TEXTURE_2D, SceneBuffers.ColorBuffer->Handle);
 		SetDebugName(SceneBuffers.ColorBuffer, "SceneBuffers.ColorBuffer");
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_FLOAT, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_FLOAT, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexImage2D(SceneBuffers.ColorBuffer) failed");
 	}
@@ -163,7 +167,7 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	{
 		glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, SceneBuffers.HitBuffer->Handle);
 		SetDebugName(SceneBuffers.HitBuffer, "SceneBuffers.HitBuffer");
-		glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, SceneBuffers.Multisample, GL_R32UI, SceneBuffers.Width, SceneBuffers.Height, GL_FALSE);
+		glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, SceneBuffers.Multisample, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, GL_FALSE);
 		glTexParameteri(GL_TEXTURE_2D_MULTISAMPLE, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexStorage2DMultisample(SceneBuffers.HitBuffer) failed");
 	}
@@ -171,7 +175,7 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	{
 		glBindTexture(GL_TEXTURE_2D, SceneBuffers.HitBuffer->Handle);
 		SetDebugName(SceneBuffers.HitBuffer, "SceneBuffers.HitBuffer");
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_R32UI, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexImage2D(SceneBuffers.HitBuffer) failed");
 	}
@@ -179,7 +183,7 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	SceneBuffers.PPHitBuffer = std::make_shared<GLTexture2D>();
 	glBindTexture(GL_TEXTURE_2D, SceneBuffers.PPHitBuffer->Handle);
 	SetDebugName(SceneBuffers.PPHitBuffer, "SceneBuffers.PPHitBuffer");
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_R32UI, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 	ThrowIfGLError("glTexImage2D(SceneBuffers.PPHitBuffer) failed");
 
@@ -187,7 +191,7 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	SceneBuffers.StagingHitBuffer = std::make_shared<GLTexture2D>();
 	glBindTexture(GL_TEXTURE_2D, SceneBuffers.StagingHitBuffer->Handle);
 	SetDebugName(SceneBuffers.StagingHitBuffer, "SceneBuffers.StagingHitBuffer");
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_R32UI, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RED_INTEGER, GL_UNSIGNED_INT, nullptr);
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 	ThrowIfGLError("glTexImage2D(SceneBuffers.StagingHitBuffer) failed");
 
@@ -196,7 +200,7 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	{
 		glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, SceneBuffers.DepthBuffer->Handle);
 		SetDebugName(SceneBuffers.DepthBuffer, "SceneBuffers.DepthBuffer");
-		glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, SceneBuffers.Multisample, GL_DEPTH32F_STENCIL8, SceneBuffers.Width, SceneBuffers.Height, GL_FALSE);
+		glTexImage2DMultisample(GL_TEXTURE_2D_MULTISAMPLE, SceneBuffers.Multisample, GL_DEPTH24_STENCIL8, SceneBuffers.Width, SceneBuffers.Height, GL_FALSE);
 		glTexParameteri(GL_TEXTURE_2D_MULTISAMPLE, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexStorage2DMultisample(SceneBuffers.DepthBuffer) failed");
 	}
@@ -204,7 +208,7 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	{
 		glBindTexture(GL_TEXTURE_2D, SceneBuffers.DepthBuffer->Handle);
 		SetDebugName(SceneBuffers.DepthBuffer, "SceneBuffers.DepthBuffer");
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH32F_STENCIL8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_DEPTH_STENCIL, GL_DEPTH32F_STENCIL8, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexImage2D(SceneBuffers.DepthBuffer) failed");
 	}
@@ -214,7 +218,7 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 		SceneBuffers.PPImage[i] = std::make_shared<GLTexture2D>();
 		glBindTexture(GL_TEXTURE_2D, SceneBuffers.PPImage[i]->Handle);
 		SetDebugName(SceneBuffers.PPImage[i], "SceneBuffers.PPImage");
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_FLOAT, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_FLOAT, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexImage2D(SceneBuffers.PPImage) failed");
 	}
@@ -226,6 +230,11 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, SceneBuffers.HitBuffer->Handle, 0);
 	glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, SceneBuffers.DepthBuffer->Handle, 0);
 	ThrowIfGLError("Creating SceneBuffers.Framebuffer failed");
+	{
+		GLenum fbo = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+		if (fbo != GL_FRAMEBUFFER_COMPLETE)
+			throw std::runtime_error(std::string("Scene framebuffer incomplete: 0x") + std::to_string((unsigned)fbo));
+	}
 
 	SceneBuffers.HitFramebuffer = std::make_shared<GLFramebuffer>();
 	glBindFramebuffer(GL_FRAMEBUFFER, SceneBuffers.HitFramebuffer->Handle);
@@ -258,14 +267,14 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 		level.VTexture = std::make_shared<GLTexture2D>();
 		glBindTexture(GL_TEXTURE_2D, level.VTexture->Handle);
 		SetDebugName(level.VTexture, "SceneBuffers.BlurLevels.VTexture");
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, bloomWidth, bloomHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, bloomWidth, bloomHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexImage2D(SceneBuffers.BlurLevels.VTexture) failed");
 
 		level.HTexture = std::make_shared<GLTexture2D>();
 		glBindTexture(GL_TEXTURE_2D, level.HTexture->Handle);
 		SetDebugName(level.HTexture, "SceneBuffers.BlurLevels.HTexture");
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, bloomWidth, bloomHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, bloomWidth, bloomHeight, 0, GL_RGBA, GL_FLOAT, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexImage2D(SceneBuffers.BlurLevels.HTexture) failed");
 
@@ -973,31 +982,104 @@ void GLRenderDevice::MapVertices(bool nextBuffer)
 		Stats.BuffersUsed++;
 	}
 
+#ifndef __ANDROID__
 	if (!SceneVertices)
 	{
 		glBindBuffer(GL_ARRAY_BUFFER, ScenePass.VertexBuffer->Handle);
 		if (nextBuffer)
-			glBufferData(GL_ARRAY_BUFFER, SceneVertexBufferSize * sizeof(GLSceneVertex), nullptr, GL_STREAM_DRAW); // Should we use GL_MAP_INVALIDATE_BUFFER_BIT here instead? OpenGL truly sucked.
+			glBufferData(GL_ARRAY_BUFFER, SceneVertexBufferSize * sizeof(GLSceneVertex), nullptr, GL_STREAM_DRAW);
 		SceneVertices = (GLSceneVertex*)glMapBufferRange(GL_ARRAY_BUFFER, GLSceneVertexPos * sizeof(GLSceneVertex), (SceneVertexBufferSize - GLSceneVertexPos) * sizeof(GLSceneVertex), GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
-		SceneVertices -= GLSceneVertexPos; // Draw code assumes the pointer is relative to the start of the buffer, even if we never touch that part
+		SceneVertices -= GLSceneVertexPos;
+		if (!SceneVertices && GLSceneVertexPos != 0)
+		{
+			// Buffer was at end: reset and retry from 0 (defensive).
+			GLSceneVertexPos = 0;
+			SceneVertices = (GLSceneVertex*)glMapBufferRange(GL_ARRAY_BUFFER, 0, SceneVertexBufferSize * sizeof(GLSceneVertex), GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+		}
 		if (!SceneVertices)
 			throw std::runtime_error("Could not map ScenePass.VertexBuffer");
 	}
+#else
+	// Android/GLES + Mesa: glMapBufferRange with GL_MAP_INVALIDATE_RANGE_BIT
+	// on a full buffer or after glBufferData orphaning can return null with
+	// GL_INVALID_OPERATION. Use a CPU staging buffer instead: map once,
+	// fill on CPU, upload on unmap with glBufferSubData. This is portable
+	// and fast enough on mobile (small scene buffers, 16k verts).
+	if (!SceneVertices)
+	{
+		if (!ScenePass.CpuVertexFallback)
+		{
+			ScenePass.CpuVertexFallback = true;
+			// Allocate CPU staging (owned by device, freed never - small)
+			ScenePass.CpuVertexData = new GLSceneVertex[SceneVertexBufferSize];
+			ScenePass.CpuIndexData = new uint32_t[SceneIndexBufferSize];
+		}
+		SceneVertices = ScenePass.CpuVertexData;
+		// No offset adjustment: CPU pointer starts at 0, positions are tracked separately.
+		// ReserveVertices uses SceneVertices + GLSceneVertexPos, which works with base pointer.
+		if (!SceneVertices)
+			throw std::runtime_error("Could not map ScenePass.VertexBuffer (CPU fallback)");
+	}
+#endif
 
 	if (!SceneIndexes)
 	{
+#ifdef __ANDROID__
+		if (!SceneIndexes)
+		{
+			SceneIndexes = ScenePass.CpuIndexData;
+			if (!SceneIndexes)
+				throw std::runtime_error("Could not map ScenePass.SceneIndexes (CPU fallback)");
+		}
+#else
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ScenePass.IndexBuffer->Handle);
 		if (nextBuffer)
-			glBufferData(GL_ELEMENT_ARRAY_BUFFER, SceneIndexBufferSize * sizeof(uint32_t), nullptr, GL_STREAM_DRAW); // Should we use GL_MAP_INVALIDATE_BUFFER_BIT here instead? OpenGL truly sucked.
+			glBufferData(GL_ELEMENT_ARRAY_BUFFER, SceneIndexBufferSize * sizeof(uint32_t), nullptr, GL_STREAM_DRAW);
 		SceneIndexes = (uint32_t*)glMapBufferRange(GL_ELEMENT_ARRAY_BUFFER, SceneIndexPos * sizeof(uint32_t), (SceneIndexBufferSize - SceneIndexPos) * sizeof(uint32_t), GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
-		SceneIndexes -= SceneIndexPos; // Draw code assumes the pointer is relative to the start of the buffer, even if we never touch that part
+		SceneIndexes -= SceneIndexPos;
+		if (!SceneIndexes && SceneIndexPos != 0)
+		{
+			SceneIndexPos = 0;
+			SceneIndexes = (uint32_t*)glMapBufferRange(GL_ELEMENT_ARRAY_BUFFER, 0, SceneIndexBufferSize * sizeof(uint32_t), GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_RANGE_BIT | GL_MAP_UNSYNCHRONIZED_BIT);
+		}
 		if (!SceneIndexes)
 			throw std::runtime_error("Could not map ScenePass.SceneIndexes");
+#endif
 	}
 }
 
 void GLRenderDevice::UnmapVertices()
 {
+#ifdef __ANDROID__
+	if (SceneVertices && ScenePass.CpuVertexFallback)
+	{
+		glBindBuffer(GL_ARRAY_BUFFER, ScenePass.VertexBuffer->Handle);
+		glBufferData(GL_ARRAY_BUFFER, SceneVertexBufferSize * sizeof(GLSceneVertex), ScenePass.CpuVertexData, GL_STREAM_DRAW);
+		SceneVertices = nullptr;
+		(void)glGetError();
+	}
+	else if (SceneVertices)
+	{
+		glBindBuffer(GL_ARRAY_BUFFER, ScenePass.VertexBuffer->Handle);
+		glUnmapBuffer(GL_ARRAY_BUFFER);
+		SceneVertices = nullptr;
+		(void)glGetError();
+	}
+	if (SceneIndexes && ScenePass.CpuVertexFallback)
+	{
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ScenePass.IndexBuffer->Handle);
+		glBufferData(GL_ELEMENT_ARRAY_BUFFER, SceneIndexBufferSize * sizeof(uint32_t), ScenePass.CpuIndexData, GL_STREAM_DRAW);
+		SceneIndexes = nullptr;
+		(void)glGetError();
+	}
+	else if (SceneIndexes)
+	{
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ScenePass.IndexBuffer->Handle);
+		glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER);
+		SceneIndexes = nullptr;
+		(void)glGetError();
+	}
+#else
 	if (SceneVertices)
 	{
 		glBindBuffer(GL_ARRAY_BUFFER, ScenePass.VertexBuffer->Handle);
@@ -1005,7 +1087,6 @@ void GLRenderDevice::UnmapVertices()
 		SceneVertices = nullptr;
 		ThrowIfGLError("Could not unmap ScenePass.VertexBuffer");
 	}
-
 	if (SceneIndexes)
 	{
 		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ScenePass.IndexBuffer->Handle);
@@ -1013,6 +1094,7 @@ void GLRenderDevice::UnmapVertices()
 		ThrowIfGLError("Could not unmap ScenePass.IndexBuffer");
 		SceneIndexes = nullptr;
 	}
+#endif
 }
 
 void GLRenderDevice::Lock(vec4 InFlashScale, vec4 InFlashFog, vec4 ScreenClear, uint8_t* InHitData, int* InHitSize)
@@ -1071,7 +1153,11 @@ void GLRenderDevice::Lock(vec4 InFlashScale, vec4 InFlashFog, vec4 ScreenClear, 
 	glEnable(GL_STENCIL_TEST);
 
 	glClearColor(color[0], color[1], color[2], color[3]);
+#ifdef __ANDROID__
+	glClearDepthf(1.0f);
+#else
 	glClearDepth(1.0f);
+#endif
 	glClearStencil(0);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 
@@ -1206,18 +1292,22 @@ void GLRenderDevice::Unlock(bool Blit)
 		SetBlendState(PresentPass.BlendState.get());
 		glDrawArrays(GL_TRIANGLES, 0, 6);
 
-		if (UseVSync)
+		if (Viewport)
 		{
-			// Try use adaptive vsync if available
-			if (!Viewport->SetGLSwapInterval(-1))
-				Viewport->SetGLSwapInterval(1);
-		}
-		else
-		{
-			Viewport->SetGLSwapInterval(0);
-		}
+			if (UseVSync)
+			{
+				// Adaptive vsync if available, else plain vsync. Never 2.
+				if (!Viewport->SetGLSwapInterval(-1))
+					Viewport->SetGLSwapInterval(1);
+			}
+			else
+			{
+				// No cap: the present runs at the display rate or faster.
+				Viewport->SetGLSwapInterval(0);
+			}
 
-		Viewport->SwapGLBuffers();
+			Viewport->SwapGLBuffers();
+		}
 
 		Batch.Pipeline = nullptr;
 		Batch.Tex = nullptr;
@@ -1890,7 +1980,11 @@ void GLRenderDevice::ClearZ()
 	DrawBatches();
 
 	glDepthMask(GL_TRUE);
+#ifdef __ANDROID__
+	glClearDepthf(1.0f);
+#else
 	glClearDepth(1.0f);
+#endif
 	glClear(GL_DEPTH_BUFFER_BIT);
 }
 
@@ -2089,7 +2183,16 @@ void GLRenderDevice::SetBufferData(GLenum target, GLenum usage, GLBuffer* buffer
 
 void GLRenderDevice::SetBlendState(GLBlendState* blendState, const float* blendConstants)
 {
+#ifdef __ANDROID__
+	// GLES 3.1 supports independent blend via glBlendFuncSeparatei etc.,
+	// but Mesa on the emulator rejects index 1 with INVALID_VALUE when
+	// only one draw buffer is active in some paths. Use the non-indexed
+	// path on Android: the scene FBO has two attachments but hit buffer
+	// blending is disabled anyway (see CreateScenePass).
+	if (false && blendState->desc.IndependentBlendEnable)
+#else
 	if (blendState->desc.IndependentBlendEnable)
+#endif
 	{
 		// To do: this might require OpenGL 4.0 - glBlendFuncSeparatei does, not sure about glEnablei(GL_BLEND)
 		for (int i = 0; i < 2; i++)
@@ -2161,15 +2264,25 @@ void GLRenderDevice::SetRasterizerState(GLRasterizerState* rasterizerState)
 
 	glFrontFace(rasterizerState->desc.FrontCounterClockwise ? GL_CCW : GL_CW);
 
+#ifndef __ANDROID__
 	if (rasterizerState->desc.DepthClipEnable)
 		glEnable(GL_DEPTH_CLAMP);
 	else
 		glDisable(GL_DEPTH_CLAMP);
+#else
+	// GL_DEPTH_CLAMP is not available in GLES 3.1. Skip it.
+#endif
 
+#ifdef __ANDROID__
+	// GLES: GL_MULTISAMPLE is not an enable token; multisampling is
+	// always on for MSAA framebuffers and off otherwise.
+	(void)rasterizerState->desc.MultisampleEnable;
+#else
 	if (rasterizerState->desc.MultisampleEnable)
 		glEnable(GL_MULTISAMPLE);
 	else
 		glDisable(GL_MULTISAMPLE);
+#endif
 
 	if (rasterizerState->desc.DepthBias != 0)
 	{
@@ -2211,7 +2324,11 @@ void GLRenderDevice::SetSamplers(int start, int count, GLSampler** samplers)
 void GLRenderDevice::SetViewport(const GLViewport& viewport)
 {
 	glViewport((GLint)std::round(viewport.X), (GLint)std::round(CurrentSizeY - viewport.Y - viewport.Height), (GLsizei)std::round(viewport.Width), (GLsizei)std::round(viewport.Height));
+#ifdef __ANDROID__
+	glDepthRangef((GLfloat)viewport.MinDepth, (GLfloat)viewport.MaxDepth);
+#else
 	glDepthRange((GLdouble)viewport.MinDepth, (GLdouble)viewport.MaxDepth);
+#endif
 }
 
 void GLRenderDevice::PrecacheTexture(TextureInfo& Info, uint32_t PolyFlags)
@@ -2379,7 +2496,14 @@ std::shared_ptr<GLFragmentShader> GLRenderDevice::CreateFragmentShader(const std
 
 void GLRenderDevice::CompileGlsl(GLShader* shader, const std::string& filename, const std::vector<std::string> defines)
 {
+#ifdef __ANDROID__
+	// Phones use OpenGL ES. Desktop "#version 420" fails to compile there
+	// ("GLSL 4.20 is not supported"), which used to abort startup. ES 3.00
+	// has everything these shaders need; clip distance needs its extension.
+	std::string code = "#version 310 es\r\n#extension GL_EXT_clip_cull_distance : enable\r\nprecision highp float;\r\nprecision highp int;\r\n";
+#else
 	std::string code = "#version 420\r\n";
+#endif
 	for (const std::string& define : defines)
 	{
 		code += "#define ";

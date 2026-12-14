@@ -35,8 +35,13 @@
 #define NOSSE
 #endif
 
-#if defined(__ARM_NEON) || defined(_M_ARM64)
+#if defined(__aarch64__) || defined(_M_ARM64)
+// 64-bit ARM has the full NEON set this code needs (FMA, div, sqrt, vmaxv).
 #define USE_NEON
+#elif defined(__ARM_NEON) || defined(_M_ARM64)
+// 32-bit ARM (armeabi-v7a) has NEON but lacks vfmaq/vdivq/vsqrtq/vmaxvq.
+// Use the scalar path there so the 32-bit build compiles and runs.
+#define NONEON
 #else
 #define NONEON
 #endif

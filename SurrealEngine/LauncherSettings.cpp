@@ -98,6 +98,16 @@ LauncherSettings::LauncherSettings()
 	catch (...)
 	{
 	}
+
+#ifdef __ANDROID__
+	// Force the mobile path even if an old settings file says otherwise.
+	RenderDevice.Type = RenderDeviceType::OpenGL;
+	RenderDevice.UseVSync = false;
+	RenderDevice.Antialias = AntialiasMode::Off;
+	RenderDevice.Bloom = false;
+	RenderDevice.Hdr = false;
+	RenderDevice.UseDebugLayer = false;
+#endif
 }
 
 void LauncherSettings::Save()

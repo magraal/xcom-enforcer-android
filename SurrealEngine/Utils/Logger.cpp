@@ -129,7 +129,18 @@ void Logger::SaveLogAsPlaintext(const std::string& filename) const
 		finalLog += "[" + std::to_string(line.Time) + "] " + source + ": " + line.Text + "\n";
 	}
 
-	File::write_all_text(filename, finalLog);
+	try
+	{
+		// Parent folder may not exist on a fresh install (Android app data).
+		fs::path target(filename);
+		if (target.has_parent_path())
+			Directory::create(target.parent_path().string());
+		File::write_all_text(filename, finalLog);
+	}
+	catch (...)
+	{
+		// A log file is nice to have. It must never stop the game.
+	}
 }
 
 

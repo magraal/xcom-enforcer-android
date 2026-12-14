@@ -154,6 +154,10 @@ void GameWindow::OnLostFocus()
 
 std::unique_ptr<GameWindow> GameWindow::Create(GameWindowHost* windowHost)
 {
+#ifdef __ANDROID__
+	// Force OpenGL ES at the window too, so no settings path can pick Vulkan.
+	return std::make_unique<GameWindow>(windowHost, RenderAPI::OpenGL);
+#endif
 	RenderAPI api;
 	switch (LauncherSettings::Get().RenderDevice.Type)
 	{

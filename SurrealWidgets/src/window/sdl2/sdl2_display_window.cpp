@@ -683,9 +683,19 @@ void SDL2DisplayWindow::OnTimerEvent(const SDL_UserEvent& event)
 
 void SDL2DisplayWindow::CreateGLContext()
 {
+#ifdef __ANDROID__
+	// Android has OpenGL ES, not desktop OpenGL. A desktop core request
+	// makes context creation fail and glGetString return NULL, which the
+	// GL loader then read as a string and crashed. ES 3.0 is on all modern
+	// phones and on the test phone.
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+#else
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
+#endif
 
 	m_GLContext = SDL_GL_CreateContext(Handle.window);
 }
@@ -711,6 +721,8 @@ void SDL2DisplayWindow::SwapGLBuffers()
 
 DisplayWindow::GLFuncPtr SDL2DisplayWindow::GetGLProcAddress(const char* name)
 {
+	// Never pass a null or empty name to SDL.
+	if (!name || !*name) return nullptr;
 	return (GLFuncPtr)SDL_GL_GetProcAddress(name);
 }
 

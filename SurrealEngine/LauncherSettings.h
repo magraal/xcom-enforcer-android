@@ -52,8 +52,16 @@ public:
 	struct
 	{
 		RenderDeviceType Type = RenderDeviceType::Vulkan;
+#ifdef __ANDROID__
+		// Mobile defaults: OpenGL ES is the tested path on Android, no
+		// multisampling (slow on emulator software renderers), and no
+		// vsync cap so 60/90/120 Hz screens can run above 30 FPS.
+		bool UseVSync = false;
+		AntialiasMode Antialias = AntialiasMode::Off;
+#else
 		bool UseVSync = true;
 		AntialiasMode Antialias = AntialiasMode::MSAA4x;
+#endif
 		LightMode Light = LightMode::Normal;
 		GammaMode Gamma = GammaMode::D3D9;
 		bool GammaCorrectScreenshots = false;

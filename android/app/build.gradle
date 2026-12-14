@@ -49,14 +49,17 @@ android {
         versionCode 1
         versionName '0.1'
 
-        // arm64 for real phones, x86_64 for the Limrun x86_64 emulator.
+        // 64-bit and 32-bit: arm64 + x86_64 for phones/emulator, armeabi-v7a + x86 for older 32-bit devices.
         ndk {
-            abiFilters 'arm64-v8a', 'x86_64'
+            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'
         }
 
         externalNativeBuild {
             cmake {
-                arguments '-DANDROID_STL=c++_static'
+                arguments '-DANDROID_STL=c++_static',
+                    '-DCMAKE_BUILD_TYPE=Release',
+                    '-DCMAKE_CXX_FLAGS=-O3 -DNDEBUG -ffast-math',
+                    '-DCMAKE_C_FLAGS=-O3 -DNDEBUG -ffast-math'
             }
         }
     }
@@ -69,8 +72,26 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Debug APKs are what CI ships. Keep the native code fast in
+            // debug too, so the test build matches the release speed.
+            externalNativeBuild {
+                cmake {
+                    arguments '-DCMAKE_BUILD_TYPE=Release',
+                        '-DCMAKE_CXX_FLAGS=-O3 -DNDEBUG -ffast-math',
+                        '-DCMAKE_C_FLAGS=-O3 -DNDEBUG -ffast-math'
+                }
+            }
+        }
         release {
             minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    packagingOptions {
+        // One copy of each .so per ABI is enough; these reduce APK size a bit.
+        jniLibs {
+            useLegacyPackaging true
         }
     }
 }

@@ -165,6 +165,9 @@ public:
 		ScenePipelineState PointPipeline[2];
 		ScenePipelineState StencilPipelines[3];
 		float LODBias = 0.0f;
+		bool CpuVertexFallback = false;
+		GLSceneVertex* CpuVertexData = nullptr;
+		uint32_t* CpuIndexData = nullptr;
 	} ScenePass;
 
 	static const int SceneVertexBufferSize = 16 * 1024;
@@ -450,5 +453,5 @@ inline void ThrowIfGLError(const char* msg)
 {
 	GLenum error = glGetError();
 	if (error != GL_NO_ERROR)
-		throw std::runtime_error(msg);
+		throw std::runtime_error(std::string(msg) + " (glError=0x" + std::to_string(error) + ")");
 }

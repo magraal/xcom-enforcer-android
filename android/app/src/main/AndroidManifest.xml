@@ -13,6 +13,8 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
 
+    <uses-feature android:name="android.hardware.opengles" android:required="true" />
+
     <application
         android:label="X-COM: Enforcer"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen"

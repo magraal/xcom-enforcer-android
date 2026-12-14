@@ -172,6 +172,7 @@ void Engine::Run()
 	auto rotprop = GC::Alloc<UStructProperty>(NameString(), nullptr, ObjectFlags::NoFlags);
 
 	bool firstCall = true;
+	int hudFrame = 0; // counts frames for the once-in-32 clock refresh
 
 	float currentZoneTimeDilation = 1.0f; // Unreal 227 allows zones to specify their own time dilations
 
@@ -188,8 +189,8 @@ void Engine::Run()
 			currentZoneTimeDilation = viewport->Actor()->PlayerReplicationInfo()->PlayerZone()->ZoneTimeDilation();
 
 		float realTimeElapsed = CalcTimeElapsed();
-		float entryLevelElapsed = EntryLevel ? realTimeElapsed * clamp(EntryLevelInfo->TimeDilation() * currentZoneTimeDilation, 0.0025f, 25.0f) : 0.0f;
-		float levelElapsed = realTimeElapsed * clamp(LevelInfo->TimeDilation() * currentZoneTimeDilation, 0.0025f, 25.0f);
+		float entryLevelElapsed = (EntryLevel && EntryLevelInfo) ? realTimeElapsed * clamp(EntryLevelInfo->TimeDilation() * currentZoneTimeDilation, 0.0025f, 25.0f) : 0.0f;
+		float levelElapsed = LevelInfo ? realTimeElapsed * clamp(LevelInfo->TimeDilation() * currentZoneTimeDilation, 0.0025f, 25.0f) : realTimeElapsed;
 
 		TotalTime += realTimeElapsed;
 
@@ -198,38 +199,53 @@ void Engine::Run()
 		if (Level)
 			LevelInfo->TimeSeconds() += levelElapsed;
 
-		Logger::Get()->SetTimeSeconds(LevelInfo->TimeSeconds());
+		if (LevelInfo)
+			Logger::Get()->SetTimeSeconds(LevelInfo->TimeSeconds());
 
-		// Update the time fields
-		std::time_t now = std::time(nullptr);
-		std::tm* timedesc = std::localtime(&now);
-
-		LevelInfo->Year() = timedesc->tm_year;
-		LevelInfo->Month() = timedesc->tm_mon;
-		LevelInfo->Day() = timedesc->tm_mday;
-		LevelInfo->DayOfWeek() = timedesc->tm_wday;
-		LevelInfo->Hour() = timedesc->tm_hour;
-		LevelInfo->Minute() = timedesc->tm_min;
-		LevelInfo->Second() = timedesc->tm_sec;
-		LevelInfo->Millisecond() = 0; // No timedesc equivalent for LevelInfo->Millisecond()
-
-		// To do: set these to true if the frame rate is too low
-		if (LaunchInfo.ue1Version >= 436)
+		// Clock fields change once per second at most; refresh them only
+		// every 32nd frame instead of a time call and 8 stores per frame.
+		if (LevelInfo && (hudFrame++ & 31) == 0)
 		{
+			std::time_t now = std::time(nullptr);
+			std::tm* timedesc = std::localtime(&now);
+			if (timedesc)
+			{
+				LevelInfo->Year() = timedesc->tm_year;
+				LevelInfo->Month() = timedesc->tm_mon;
+				LevelInfo->Day() = timedesc->tm_mday;
+				LevelInfo->DayOfWeek() = timedesc->tm_wday;
+				LevelInfo->Hour() = timedesc->tm_hour;
+				LevelInfo->Minute() = timedesc->tm_min;
+				LevelInfo->Second() = timedesc->tm_sec;
+				LevelInfo->Millisecond() = 0;
+			}
+		}
+
+		if (LaunchInfo.ue1Version >= 436 && LevelInfo)
+		{
+#ifdef __ANDROID__
+			// On phones, drop detail when the frame time is long so a slow
+			// frame does not stay slow. The real frame time decides.
+			bool lowFps = realTimeElapsed > 0.033f;
+			LevelInfo->bDropDetail() = lowFps;
+			LevelInfo->bAggressiveLOD() = lowFps;
+#else
 			LevelInfo->bDropDetail() = false;
 			LevelInfo->bAggressiveLOD() = false;
+#endif
 		}
 
 		UpdateInput(realTimeElapsed);
 
-		SetPause(!LevelInfo->Pauser().empty());
+		SetPause(LevelInfo && !LevelInfo->Pauser().empty());
 
 		// Do NOT pause this Tick event otherwise some messages will stay on screen forever.
 		CallEvent(console, EventName::Tick, { ExpressionValue::FloatValue(levelElapsed) });
 
 		if (EntryLevel && EntryLevel != Level)
 			EntryLevel->Tick(entryLevelElapsed, m_GamePaused);
-		Level->Tick(levelElapsed, m_GamePaused);
+		if (Level)
+			Level->Tick(levelElapsed, m_GamePaused);
 
 		if (dxRootWindow)
 			dxRootWindow->Tick(levelElapsed); // Should this maybe be realTimeElapsed?
@@ -266,7 +282,7 @@ void Engine::Run()
 		}
 
 		// Check if there is a new map to load
-		if (!LevelInfo->NextURL().empty())
+		if (LevelInfo && !LevelInfo->NextURL().empty())
 		{
 			LevelInfo->NextSwitchCountdown() -= levelElapsed;
 			if (LevelInfo->NextSwitchCountdown() <= 0.0f)
@@ -1089,7 +1105,8 @@ float Engine::CalcTimeElapsed()
 
 	uint64_t deltaTime = currentTime - lastTime;
 	lastTime = currentTime;
-	return clamp(deltaTime / 1'000'000.0f, 0.0f, 1.0f);
+	// Cap the step so one long frame cannot make physics explode.
+	return clamp(deltaTime / 1'000'000.0f, 0.0f, 0.1f);
 }
 
 std::string Engine::ParseClassName(std::string className)

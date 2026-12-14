@@ -555,6 +555,10 @@ vec2 RenderSubsystem::GetTextSize(UFont* font, const std::string& text, float sp
 
 void RenderSubsystem::DrawTimedemoStats()
 {
+	// Nothing to draw: do no work at all, not even string building.
+	if (!ShowFpsOnly && !ShowRenderStats && !ShowTimedemoStats && !ShowAudioStats && !engine->LaunchInfo.IsDeusEx())
+		return;
+
 	Canvas.framesDrawn++;
 	if (Canvas.startFPSTime == 0 || engine->lastTime - Canvas.startFPSTime >= 1'000'000)
 	{
@@ -570,11 +574,13 @@ void RenderSubsystem::DrawTimedemoStats()
 		if (ShowFpsOnly && !ShowRenderStats && !ShowTimedemoStats && !engine->LaunchInfo.IsDeusEx())
 		{
 			// FPS only (Android Enforcer default): one line, top right.
-			lines.push_back(std::to_string(Canvas.fps) + " FPS");
+			if (Canvas.cachedFps != Canvas.fps) { Canvas.cachedFps = Canvas.fps; Canvas.FpsText = std::to_string(Canvas.fps) + " FPS"; }
+			lines.push_back(Canvas.FpsText);
 		}
 		else if (ShowRenderStats || ShowTimedemoStats || engine->LaunchInfo.IsDeusEx())
 		{
-			lines.push_back(std::to_string(Canvas.fps) + " FPS");
+			if (Canvas.cachedFps != Canvas.fps) { Canvas.cachedFps = Canvas.fps; Canvas.FpsText = std::to_string(Canvas.fps) + " FPS"; }
+			lines.push_back(Canvas.FpsText);
 			lines.push_back(std::to_string(engine->Level->Actors.size()) + " actors");
 			lines.push_back(std::to_string(GC::GetStats().numObjects) + " GC objects");
 			lines.push_back(std::to_string(GC::GetStats().memoryUsage / (1024 * 1024)) + " mb memory used");
@@ -632,7 +638,7 @@ void RenderSubsystem::DrawTimedemoStats()
 		if (ShowAudioStats)
 			engine->audiodev->AddStats(leftlines);
 
-		UFont* font = engine->canvas->SmallFont();
+		UFont* font = engine->canvas ? engine->canvas->SmallFont() : nullptr;
 		if (font)
 		{
 			float curY = 180;

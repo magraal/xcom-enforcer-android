@@ -22,10 +22,13 @@ import android.provider.Settings;
 import android.text.method.ScrollingMovementMethod;
 import android.util.Log;
 import android.util.TypedValue;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
+import android.view.Surface;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
@@ -149,6 +152,7 @@ public class MainActivity extends SDLActivity {
         holdGameStart = needsFolderPermission() || !hasGameData(getGameDir(this));
         super.onCreate(savedInstanceState);
         sInstance = this;
+        requestHighestRefreshRate();
         startedWithoutFolderAccess = needsFolderPermission();
         requestLegacyStoragePermission();
         addTouchButtons();
@@ -170,9 +174,69 @@ public class MainActivity extends SDLActivity {
         return !holdGameStart;
     }
 
+    /**
+     * Asks for the fastest screen rate this phone can show (60, 90,
+     * 120 Hz or more). Safe on all Android versions: each step is
+     * inside a version check and a try block. If it fails, nothing
+     * changes and the game still runs at the normal rate.
+     */
+    private void requestHighestRefreshRate() {
+        try {
+            Display display = null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display = getDisplay();
+            }
+            if (display == null) {
+                WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+                if (wm != null) display = wm.getDefaultDisplay();
+            }
+            if (display == null || display.getMode() == null) return;
+
+            Display.Mode best = display.getMode();
+            float bestRate = best.getRefreshRate();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Display.Mode[] modes = display.getSupportedModes();
+                if (modes != null) {
+                    for (Display.Mode mode : modes) {
+                        if (mode != null && mode.getRefreshRate() > bestRate) {
+                            best = mode;
+                            bestRate = mode.getRefreshRate();
+                        }
+                    }
+                }
+            }
+
+            // Preferred mode asks the system for the best rate.
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    getWindow().getAttributes().preferredDisplayModeId = best.getModeId();
+                }
+            } catch (Throwable ignored) {
+                // Older or odd devices: the frame-rate hint below is enough.
+            }
+
+            // Frame rate hint for the surface (Android 11 and newer).
+            // mSurface is the SDL surface view in the base activity.
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                        && mSurface != null && mSurface.getHolder() != null
+                        && mSurface.getHolder().getSurface() != null) {
+                    mSurface.getHolder().getSurface().setFrameRate(
+                            bestRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+                }
+            } catch (Throwable ignored) {
+                // The hint is a hint only. The game runs without it.
+            }
+            Log.i(TAG, "Display refresh rate requested: " + bestRate + " Hz");
+        } catch (Throwable ignored) {
+            // Never let a screen-rate problem stop the game from starting.
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        requestHighestRefreshRate();
         // The user gave the permission while the start screen was shown.
         // Start the app again on the same folder so the engine can read it.
         // The fast repeat restart ends the process, so the engine runs

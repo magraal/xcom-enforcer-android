@@ -111,6 +111,8 @@ private:
 	{
 		int uiscale = 1;
 		int fps = 0;
+		int cachedFps = -1; // last fps value put in FpsText
+		std::string FpsText; // rebuilt only when the fps value changes
 		int framesDrawn = 0;
 		uint64_t startFPSTime = 0;
 		SceneNode Frame;

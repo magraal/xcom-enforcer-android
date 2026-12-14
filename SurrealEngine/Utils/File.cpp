@@ -309,8 +309,10 @@ public:
 		if (size == 0)
 			return;
 
-		size_t result = fread(data, size, 1, handle);
-		if (result != 1)
+		size_t result = fread(data, 1, size, handle);
+		if (result != size)
+			LogErrorToLogcat(std::string("fread got ") + std::to_string(result) + " of " + std::to_string(size) + " bytes (tell=" + std::to_string(tell()) + ")") ;
+		if (result != size)
 			Exception::Throw("fread failed");
 	}
 
