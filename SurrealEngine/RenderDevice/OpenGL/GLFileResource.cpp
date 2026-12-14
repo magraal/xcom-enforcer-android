@@ -27,19 +27,26 @@ std::string GLFileResource::readAllText(const std::string& filename)
 			layout(location = 5) in vec2 aTexCoord4;
 			layout(location = 6) in vec4 aColor;
 
-			layout(location = 0) flat out uint flags;
-			layout(location = 1) out vec2 texCoord;
-			layout(location = 2) out vec2 texCoord2;
-			layout(location = 3) out vec2 texCoord3;
-			layout(location = 4) out vec2 texCoord4;
-			layout(location = 5) out vec4 color;
-			layout(location = 6) flat out uint hitIndex;
+			// GLSL ES 3.00 has no explicit location for vertex outputs, so the
+			// names match the fragment shader inputs.
+			flat out uint flags;
+			out vec2 texCoord;
+			out vec2 texCoord2;
+			out vec2 texCoord3;
+			out vec2 texCoord4;
+			out vec4 color;
+			flat out uint hitIndex;
+			// gl_ClipDistance is not part of GLSL ES 3.00, so the two clip
+			// planes travel as varyings and the fragment shader discards.
+			out float clipNear;
+			out float clipPortal;
 
 			void main()
 			{
+				vec4 viewPos = objectToView * vec4(aPosition, 1.0);
 				gl_Position = objectToProjection * vec4(aPosition, 1.0);
-				gl_ClipDistance[0] = dot(nearClip, objectToView * vec4(aPosition, 1.0));
-				gl_ClipDistance[1] = dot(portalClip, objectToView * vec4(aPosition, 1.0));
+				clipNear = dot(nearClip, viewPos);
+				clipPortal = dot(portalClip, viewPos);
 				flags = aFlags;
 				texCoord = aTexCoord;
 				texCoord2 = aTexCoord2;
@@ -53,19 +60,22 @@ std::string GLFileResource::readAllText(const std::string& filename)
 	else if (filename == "shaders/Scene.frag")
 	{
 		return R"(
-			layout(binding = 0) uniform sampler2D tex;
-			layout(binding = 1) uniform sampler2D lightmap;
-			layout(binding = 2) uniform sampler2D macro;
-			layout(binding = 3) uniform sampler2D detail;
+			// Texture units are set from the program link step (GLSL ES 3.00
+			// has no layout(binding = N) for samplers).
+			uniform sampler2D tex;
+			uniform sampler2D lightmap;
+			uniform sampler2D macro;
+			uniform sampler2D detail;
 
-			layout(location = 0) flat in uint flags;
-			layout(location = 1) centroid in vec2 texCoord;
-			layout(location = 2) in vec2 texCoord2;
-			layout(location = 3) in vec2 texCoord3;
-			layout(location = 4) in vec2 texCoord4;
-			layout(location = 5) in vec4 color;
-			layout(location = 6) flat in uint hitIndex;
-			layout(location = 7) flat in ivec4 textureBinds;
+			flat in uint flags;
+			centroid in vec2 texCoord;
+			in vec2 texCoord2;
+			in vec2 texCoord3;
+			in vec2 texCoord4;
+			in vec4 color;
+			flat in uint hitIndex;
+			in float clipNear;
+			in float clipPortal;
 
 			layout(location = 0) out vec4 outColor;
 			layout(location = 1) out uint outHitIndex;
@@ -84,6 +94,10 @@ std::string GLFileResource::readAllText(const std::string& filename)
 
 			void main()
 			{
+				// Clip planes: the near plane and the portal plane.
+				if (clipNear < 0.0 || clipPortal < 0.0)
+					discard;
+
 				float actorXBlending = (flags & 32u) != 0u ? 1.5 : 1.0;
 				float oneXBlending = (flags & 64u) != 0u ? 1.0 : 2.0;
 
@@ -134,7 +148,7 @@ std::string GLFileResource::readAllText(const std::string& filename)
 	else if (filename == "shaders/PPStep.vert")
 	{
 		return R"(
-			layout(location = 0) out vec2 texCoord;
+			out vec2 texCoord;
 
 			vec2 positions[6] = vec2[](
 				vec2(-1.0, -1.0),
@@ -165,9 +179,9 @@ std::string GLFileResource::readAllText(const std::string& filename)
 				vec4 GammaCorrection;
 			};
 
-			layout(binding = 0) uniform sampler2D texSampler;
-			layout(binding = 1) uniform sampler2D texDither;
-			layout(location = 0) in vec2 texCoord;
+			uniform sampler2D texSampler;
+			uniform sampler2D texDither;
+			in vec2 texCoord;
 			layout(location = 0) out vec4 outColor;
 
 			vec3 dither(vec3 c)
@@ -313,8 +327,8 @@ std::string GLFileResource::readAllText(const std::string& filename)
 				float SampleWeights7;
 			};
 
-			layout(binding = 0) uniform sampler2D texSampler;
-			layout(location = 0) in vec2 texCoord;
+			uniform sampler2D texSampler;
+			in vec2 texCoord;
 			layout(location = 0) out vec4 outColor;
 
 			void main()
@@ -338,8 +352,8 @@ std::string GLFileResource::readAllText(const std::string& filename)
 				float SampleWeights7;
 			};
 
-			layout(binding = 0) uniform sampler2D texSampler;
-			layout(location = 0) in vec2 texCoord;
+			uniform sampler2D texSampler;
+			in vec2 texCoord;
 			layout(location = 0) out vec4 outColor;
 
 			void main()
@@ -363,8 +377,8 @@ std::string GLFileResource::readAllText(const std::string& filename)
 				float SampleWeights7;
 			};
 
-			layout(binding = 0) uniform sampler2D texSampler;
-			layout(location = 0) in vec2 texCoord;
+			uniform sampler2D texSampler;
+			in vec2 texCoord;
 			layout(location = 0) out vec4 outColor;
 
 			void main()

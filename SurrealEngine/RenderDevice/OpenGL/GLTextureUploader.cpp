@@ -1,6 +1,7 @@
 
 #include "Precomp.h"
 #include "GLTextureUploader.h"
+#include "GLESCapabilities.h"
 #include "Packages/Engine/Resources/Textures/UTexture.h"
 #include "RenderDevice/RenderDevice.h"
 #include <map>
@@ -14,12 +15,20 @@ GLTextureUploader* GLTextureUploader::GetUploader(TextureFormat format)
 	static std::map<TextureFormat, std::unique_ptr<GLTextureUploader>> Uploaders;
 	if (Uploaders.empty())
 	{
+		const GLES::Capabilities& caps = GLES::Get();
 		Uploaders[TextureFormat::P8].reset(new GLTextureUploader_P8());
 		Uploaders[TextureFormat::BGRA8_LM].reset(new GLTextureUploader_BGRA8_LM());
 		Uploaders[TextureFormat::R5G6B5].reset(new GLTextureUploader_Simple(GL_RGB565, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, 2));
-		Uploaders[TextureFormat::BC1].reset(new GLTextureUploader_4x4Block(GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 0, 0, 8)); // To do: GL_COMPRESSED_RGB_S3TC_DXT1_EXT and also needs different upload
+		// S3TC is a desktop extension. Only offer it when the GPU reports it,
+		// otherwise the texture code picks an uncompressed format instead of
+		// failing with a GL error.
+		if (caps.S3TC)
+			Uploaders[TextureFormat::BC1].reset(new GLTextureUploader_4x4Block(GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 0, 0, 8)); // To do: GL_COMPRESSED_RGB_S3TC_DXT1_EXT and also needs different upload
 		Uploaders[TextureFormat::RGB8].reset(new GLTextureUploader_RGB8());
-		Uploaders[TextureFormat::BGRA8].reset(new GLTextureUploader_Simple(GL_RGBA8, GL_BGRA, GL_UNSIGNED_BYTE, 4));
+		if (caps.BGRAUpload)
+			Uploaders[TextureFormat::BGRA8].reset(new GLTextureUploader_Simple(GL_RGBA8, GL_BGRA, GL_UNSIGNED_BYTE, 4));
+		else
+			Uploaders[TextureFormat::BGRA8].reset(new GLTextureUploader_BGRA8());
 		Uploaders[TextureFormat::RGBA32_F].reset(new GLTextureUploader_Simple(GL_RGBA32F, GL_RGBA, GL_FLOAT, 16));
 	}
 
@@ -90,6 +99,33 @@ void GLTextureUploader_RGB8::UploadRect(void* dst, UnrealMipmap* mip, int x, int
 			Ptr->G = src[k++];
 			Ptr->B = src[k++];
 			Ptr->A = 255;
+			Ptr++;
+		}
+		src += pitch;
+	}
+}
+
+/////////////////////////////////////////////////////////////////////////////
+
+int GLTextureUploader_BGRA8::GetUploadSize(int x, int y, int w, int h)
+{
+	return w * h * 4;
+}
+
+void GLTextureUploader_BGRA8::UploadRect(void* dst, UnrealMipmap* mip, int x, int y, int w, int h, TextureColor* palette, bool masked)
+{
+	int pitch = mip->Width;
+	TextureColor* src = ((TextureColor*)mip->Data.data()) + x + y * pitch;
+	auto Ptr = (TextureColor*)dst;
+	for (int i = 0; i < h; i++)
+	{
+		for (int j = 0; j < w; j++)
+		{
+			TextureColor Src = src[j];
+			Ptr->R = Src.B;
+			Ptr->G = Src.G;
+			Ptr->B = Src.R;
+			Ptr->A = Src.A;
 			Ptr++;
 		}
 		src += pitch;

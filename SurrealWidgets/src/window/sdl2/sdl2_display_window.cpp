@@ -6,6 +6,7 @@
 #include <SDL2/SDL_syswm.h>
 #ifdef __ANDROID__
 #include <android/native_window.h>
+#include <EGL/egl.h>
 #endif
 
 Uint32 SDL2DisplayWindow::PaintEventNumber = 0xffffffff;
@@ -301,9 +302,36 @@ int SDL2DisplayWindow::GetPixelHeight() const
 
 // Real size of the Android surface. SDL_SetWindowSize only changes the SDL
 // window size on Android; the native window keeps the full screen size.
+#ifdef __ANDROID__
+// Size of the buffer that GL actually draws into. ANativeWindow reports the
+// window size, which can differ from the real buffer after a rotation, and
+// then the present step draws the frame into the wrong place.
+static bool GetGLSurfaceSize(int& width, int& height)
+{
+	EGLDisplay display = eglGetCurrentDisplay();
+	EGLSurface surface = eglGetCurrentSurface(EGL_DRAW);
+	if (display == EGL_NO_DISPLAY || surface == EGL_NO_SURFACE)
+		return false;
+
+	EGLint w = 0, h = 0;
+	if (!eglQuerySurface(display, surface, EGL_WIDTH, &w) || !eglQuerySurface(display, surface, EGL_HEIGHT, &h))
+		return false;
+	if (w <= 0 || h <= 0)
+		return false;
+
+	width = (int)w;
+	height = (int)h;
+	return true;
+}
+#endif
+
 int SDL2DisplayWindow::GetSurfacePixelWidth() const
 {
 #ifdef __ANDROID__
+	int width = 0, height = 0;
+	if (GetGLSurfaceSize(width, height))
+		return width;
+
 	SDL_SysWMinfo info;
 	SDL_VERSION(&info.version);
 	if (SDL_GetWindowWMInfo(Handle.window, &info))
@@ -319,6 +347,10 @@ int SDL2DisplayWindow::GetSurfacePixelWidth() const
 int SDL2DisplayWindow::GetSurfacePixelHeight() const
 {
 #ifdef __ANDROID__
+	int width = 0, height = 0;
+	if (GetGLSurfaceSize(width, height))
+		return height;
+
 	SDL_SysWMinfo info;
 	SDL_VERSION(&info.version);
 	if (SDL_GetWindowWMInfo(Handle.window, &info))
@@ -740,11 +772,9 @@ void SDL2DisplayWindow::CreateGLContext()
 #ifdef __ANDROID__
 	if (!m_GLContext)
 	{
-		// GLES 2.0 fallback for old Android 6+ devices.
+		// Retry with a smaller depth buffer. The renderer needs OpenGL ES 3.0,
+		// so an ES 2.0 context would only fail later with black output.
 		SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
-		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2);
-		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
 		m_GLContext = SDL_GL_CreateContext(Handle.window);
 	}
 #endif

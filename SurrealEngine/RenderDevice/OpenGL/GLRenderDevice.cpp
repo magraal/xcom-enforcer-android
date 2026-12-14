@@ -2,6 +2,7 @@
 #include "Precomp.h"
 #include "GLRenderDevice.h"
 #include "GLCachedTexture.h"
+#include "GLESCapabilities.h"
 #include "GLFileResource.h"
 #include "Utils/UTF16.h"
 #include "Utils/Logger.h"
@@ -54,6 +55,11 @@ GLRenderDevice::~GLRenderDevice()
 
 int GLRenderDevice::GetSettingsMultisample()
 {
+	// glTexImage2DMultisample only exists on GLES 3.1+. Requesting MSAA on an
+	// older context would call a null entry point, so stay off there.
+	if (!GLES::Get().MultisampleTextures)
+		return 0;
+
 	switch (AntialiasMode)
 	{
 	default:
@@ -79,8 +85,20 @@ bool GLRenderDevice::Init(int NewX, int NewY, bool Fullscreen)
 		if (result == ogl_LOAD_FAILED)
 			throw std::runtime_error("ogl_LoadFunctions failed");
 
+		GLES::Init();
+		const GLES::Capabilities& caps = GLES::Get();
+
 		LogMessage("GLInit: entry points loaded");
+		GL_LOG("GLInit: %s | %s | maxTex=%d msaaTextures=%d", caps.Version.c_str(), caps.Renderer.c_str(), caps.MaxTextureSize, caps.MultisampleTextures ? 1 : 0);
 		GL_LOG("GLInit: drawable %d x %d", Viewport->GetNativePixelWidth(), Viewport->GetNativePixelHeight());
+
+#ifdef __ANDROID__
+		// The shaders are GLSL ES 3.00 and use vertex array objects, so a 3.0
+		// context is the minimum. Stop with a clear log line instead of
+		// running into a black screen on an OpenGL ES 2.0 only device.
+		if (caps.Major < 3)
+			throw std::runtime_error("OpenGL ES 3.0 or newer is required, this device reports: " + caps.Version);
+#endif
 		CreateScenePass();
 		CreatePresentPass();
 		CreateBloomPass();
@@ -90,7 +108,11 @@ bool GLRenderDevice::Init(int NewX, int NewY, bool Fullscreen)
 	}
 	catch (const std::exception& e)
 	{
-		LogMessage(std::string("Could not create opengl renderer: ") + e.what());
+		// Keep the reason in logcat too, so a user report carries the real cause
+		// and not only "Could not init GLRenderDevice".
+		std::string message = std::string("Could not create opengl renderer: ") + e.what();
+		LogMessage(message);
+		GL_LOG("%s", message.c_str());
 		Exit();
 		return false;
 	}
@@ -144,7 +166,14 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	width = ScaledSceneSize(width);
 	height = ScaledSceneSize(height);
 #endif
-	multisample = std::max(multisample, 1);
+
+	// Never ask for a texture larger than the GPU allows, and never use more
+	// samples than the GPU has. Both used to be hard GL errors on old phones.
+	const GLES::Capabilities& caps = GLES::Get();
+	width = std::max(1, std::min(width, caps.MaxTextureSize));
+	height = std::max(1, std::min(height, caps.MaxTextureSize));
+	int maxSamples = caps.MultisampleTextures ? std::max(caps.MaxSamples, 1) : 1;
+	multisample = std::min(std::max(multisample, 1), maxSamples);
 
 	if (SceneBuffers.Width == width && SceneBuffers.Height == height && multisample == SceneBuffers.Multisample && SceneBuffers.ColorBuffer && SceneBuffers.HitBuffer && SceneBuffers.PPHitBuffer && SceneBuffers.StagingHitBuffer && SceneBuffers.DepthBuffer && SceneBuffers.PPImage[0] && SceneBuffers.PPImage[1])
 		return;
@@ -980,6 +1009,7 @@ void GLRenderDevice::CreatePresentPass()
 	PresentPass.DitherTexture = std::make_shared<GLTexture>();
 	glBindTexture(GL_TEXTURE_2D, PresentPass.DitherTexture->Handle);
 	SetDebugName(PresentPass.DitherTexture, "PresentPass.DitherTexture");
+	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
 	glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, 8, 8, 0, GL_RED, GL_FLOAT, ditherdata);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 	ThrowIfGLError("CreateTexture2D(DitherTexture) failed");
@@ -1316,23 +1346,16 @@ void GLRenderDevice::Unlock(bool Blit)
 		int presentWidth = std::max(1, (int)std::round(CurrentSizeX * surfaceScale));
 		int presentHeight = std::max(1, (int)std::round(CurrentSizeY * surfaceScale));
 
-		{
-			GLViewport clearViewport = {};
-			clearViewport.Width = (float)surfaceWidth;
-			clearViewport.Height = (float)surfaceHeight;
-			clearViewport.MaxDepth = 1.0f;
-			SetViewport(clearViewport);
-			glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
-			glClear(GL_COLOR_BUFFER_BIT);
-		}
+		// These two viewports belong to the real surface, not to the scene
+		// size, so flip them against the surface height directly.
+		glDepthRangef(0.0f, 1.0f);
+		glViewport(0, 0, surfaceWidth, surfaceHeight);
+		glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+		glClear(GL_COLOR_BUFFER_BIT);
 
-		GLViewport viewport = {};
-		viewport.X = (float)((surfaceWidth - presentWidth) / 2);
-		viewport.Y = (float)((surfaceHeight - presentHeight) / 2);
-		viewport.Width = (float)presentWidth;
-		viewport.Height = (float)presentHeight;
-		viewport.MaxDepth = 1.0f;
-		SetViewport(viewport);
+		int presentX = (surfaceWidth - presentWidth) / 2;
+		int presentY = (surfaceHeight - presentHeight) / 2;
+		glViewport(presentX, surfaceHeight - presentY - presentHeight, presentWidth, presentHeight);
 
 		glBindVertexArray(PresentPass.PPStepLayout->Handle);
 
@@ -2530,6 +2553,22 @@ std::shared_ptr<GLProgram> GLRenderDevice::CreateProgram(const std::string& prog
 		log.resize(length);
 		throw std::runtime_error("Could not link program'" + programName + "':" + log);
 	}
+
+	// GLSL ES 3.00 cannot bind a texture unit in the shader, so assign the
+	// unit of every sampler here. This matches SetTextures(start, count) with
+	// the scene samplers at 0-3 and the post process ones at 0-1.
+	static const struct { const char* Name; int Unit; } SamplerUnits[] =
+	{
+		{ "tex", 0 }, { "lightmap", 1 }, { "macro", 2 }, { "detail", 3 },
+		{ "texSampler", 0 }, { "texDither", 1 }
+	};
+	glUseProgram(program->Handle);
+	for (const auto& unit : SamplerUnits)
+	{
+		GLint location = glGetUniformLocation(program->Handle, unit.Name);
+		if (location != -1)
+			glUniform1i(location, unit.Unit);
+	}
 	return program;
 }
 
@@ -2552,10 +2591,10 @@ std::shared_ptr<GLFragmentShader> GLRenderDevice::CreateFragmentShader(const std
 void GLRenderDevice::CompileGlsl(GLShader* shader, const std::string& filename, const std::vector<std::string> defines)
 {
 #ifdef __ANDROID__
-	// Phones use OpenGL ES. Desktop "#version 420" fails to compile there
-	// ("GLSL 4.20 is not supported"), which used to abort startup. ES 3.00
-	// has everything these shaders need; clip distance needs its extension.
-	std::string code = "#version 310 es\r\n#extension GL_EXT_clip_cull_distance : enable\r\nprecision highp float;\r\nprecision highp int;\r\n";
+	// Phones use OpenGL ES. Desktop "#version 420" fails to compile there.
+	// 310 es needs GLES 3.1; 300 es runs on every 3.0+ device, so use the
+	// lowest version that has all the features these shaders use.
+	std::string code = "#version 300 es\r\nprecision highp float;\r\nprecision highp int;\r\n";
 #else
 	std::string code = "#version 420\r\n";
 #endif
