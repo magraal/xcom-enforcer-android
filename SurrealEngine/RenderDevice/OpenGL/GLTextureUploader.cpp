@@ -19,11 +19,12 @@ GLTextureUploader* GLTextureUploader::GetUploader(TextureFormat format)
 		Uploaders[TextureFormat::P8].reset(new GLTextureUploader_P8());
 		Uploaders[TextureFormat::BGRA8_LM].reset(new GLTextureUploader_BGRA8_LM());
 		Uploaders[TextureFormat::R5G6B5].reset(new GLTextureUploader_Simple(GL_RGB565, GL_RGB, GL_UNSIGNED_SHORT_5_6_5, 2));
-		// S3TC is a desktop extension. Only offer it when the GPU reports it,
-		// otherwise the texture code picks an uncompressed format instead of
-		// failing with a GL error.
-		if (caps.S3TC)
-			Uploaders[TextureFormat::BC1].reset(new GLTextureUploader_4x4Block(GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, 0, 0, 8)); // To do: GL_COMPRESSED_RGB_S3TC_DXT1_EXT and also needs different upload
+		// S3TC is a desktop extension most phones lack. Always CPU decode
+		// BC1/2/3 to RGBA so every phone accepts the upload.
+		Uploaders[TextureFormat::BC1].reset(new GLTextureUploader_BC(8, false));
+		Uploaders[TextureFormat::BC2].reset(new GLTextureUploader_BC(16, false));
+		Uploaders[TextureFormat::BC3].reset(new GLTextureUploader_BC(16, true));
+		Uploaders[TextureFormat::BC1_PA].reset(new GLTextureUploader_BC(8, false));
 		Uploaders[TextureFormat::RGB8].reset(new GLTextureUploader_RGB8());
 		if (caps.BGRAUpload)
 			Uploaders[TextureFormat::BGRA8].reset(new GLTextureUploader_Simple(GL_RGBA8, GL_BGRA, GL_UNSIGNED_BYTE, 4));
@@ -385,5 +386,120 @@ void GLTextureUploader_2DBlock::UploadRect(void* d, UnrealMipmap* mip, int x, in
 		memcpy(dst, src, size);
 		dst += size;
 		src += pitch;
+	}
+}
+
+/////////////////////////////////////////////////////////////////////////////
+
+namespace BCDecode
+{
+	inline uint32_t Read32(const uint8_t* p) { uint32_t v; memcpy(&v, p, 4); return v; }
+	inline uint16_t Read16(const uint8_t* p) { uint16_t v; memcpy(&v, p, 2); return v; }
+
+	inline void Expand565(uint16_t c, uint8_t& r, uint8_t& g, uint8_t& b)
+	{
+		r = (uint8_t)(((c >> 11) & 31) * 255 / 31);
+		g = (uint8_t)(((c >> 5) & 31) * 255 / 31);
+		b = (uint8_t)((c & 31) * 255 / 31);
+	}
+
+	// One DXT1 colour block: 8 bytes (endpoint0, endpoint1, 32 x 2-bit).
+	inline void DecodeColorBlock(const uint8_t* block, TextureColor* out, bool withAlpha)
+	{
+		uint8_t r0, g0, b0, r1, g1, b1;
+		Expand565(Read16(block), r0, g0, b0);
+		Expand565(Read16(block + 2), r1, g1, b1);
+		uint32_t indices = Read32(block + 4);
+		uint8_t sr[4], sg[4], sb[4], sa[4];
+		sr[0] = r0; sg[0] = g0; sb[0] = b0; sa[0] = 255;
+		sr[1] = r1; sg[1] = g1; sb[1] = b1; sa[1] = 255;
+		if (r0 > r1 || !withAlpha)
+		{
+			sr[2] = (uint8_t)((r0 * 2 + r1) / 3); sg[2] = (uint8_t)((g0 * 2 + g1) / 3); sb[2] = (uint8_t)((b0 * 2 + b1) / 3); sa[2] = 255;
+			sr[3] = (uint8_t)((r0 + r1 * 2) / 3); sg[3] = (uint8_t)((g0 + g1 * 2) / 3); sb[3] = (uint8_t)((b0 + b1 * 2) / 3); sa[3] = 255;
+		}
+		else
+		{
+			sr[2] = (uint8_t)((r0 + r1) / 2); sg[2] = (uint8_t)((g0 + g1) / 2); sb[2] = (uint8_t)((b0 + b1) / 2); sa[2] = 255;
+			sr[3] = 0; sg[3] = 0; sb[3] = 0; sa[3] = 0;
+		}
+		for (int i = 0; i < 16; i++)
+		{
+			int idx = (indices >> (i * 2)) & 3;
+			out[i].R = sr[idx]; out[i].G = sg[idx]; out[i].B = sb[idx]; out[i].A = sa[idx];
+		}
+	}
+
+	// One 4x4 alpha block (BC2: 4-bit explicit, BC3: interpolated 3-bit).
+	inline void DecodeAlphaBlock(const uint8_t* block, TextureColor* out, bool interpolated)
+	{
+		if (!interpolated)
+		{
+			for (int i = 0; i < 16; i++)
+			{
+				uint8_t byte = block[i / 2];
+				out[i].A = (uint8_t)(((i & 1) ? (byte >> 4) : (byte & 15)) * 17);
+			}
+		}
+		else
+		{
+			uint8_t a0 = block[0], a1 = block[1];
+			uint8_t table[8];
+			table[0] = a0; table[1] = a1;
+			if (a0 > a1)
+				for (int k = 0; k < 6; k++) table[2 + k] = (uint8_t)(((6 - k) * a0 + (k + 1) * a1) / 7);
+			else
+			{
+				for (int k = 0; k < 4; k++) table[2 + k] = (uint8_t)(((4 - k) * a0 + (k + 1) * a1) / 5);
+				table[6] = 0; table[7] = 255;
+			}
+			uint64_t bits = 0;
+			for (int k = 0; k < 6; k++) bits |= (uint64_t)block[2 + k] << (k * 8);
+			for (int i = 0; i < 16; i++) out[i].A = table[(bits >> (i * 3)) & 7];
+		}
+	}
+}
+
+int GLTextureUploader_BC::GetUploadSize(int x, int y, int w, int h)
+{
+	return w * h * 4;
+}
+
+void GLTextureUploader_BC::UploadRect(void* dst, UnrealMipmap* mip, int x, int y, int w, int h, TextureColor* palette, bool masked)
+{
+	TextureColor* Ptr = (TextureColor*)dst;
+	int srcPitchBlocks = (mip->Width + 3) / 4;
+	int bw = ((w + 3) / 4) * 4;
+	int bh = ((h + 3) / 4) * 4;
+	TextureColor block[16];
+	for (int by = 0; by < bh; by += 4)
+	{
+		for (int bx = 0; bx < bw; bx += 4)
+		{
+			int sx = x + bx, sy = y + by;
+			const uint8_t* srcBlock = mip->Data.data() + ((sy / 4) * srcPitchBlocks + sx / 4) * BlockBytes;
+			if (BlockBytes == 8)
+			{
+				BCDecode::DecodeColorBlock(srcBlock, block, true);
+			}
+			else
+			{
+				BCDecode::DecodeAlphaBlock(srcBlock, block, InterpAlpha);
+				BCDecode::DecodeColorBlock(srcBlock + 8, block, false);
+			}
+			for (int row = 0; row < 4; row++)
+			{
+				int py = by + row;
+				if (py < 0 || py >= h) continue;
+				for (int col = 0; col < 4; col++)
+				{
+					int px = bx + col;
+					if (px < 0 || px >= w) continue;
+					TextureColor c = block[row * 4 + col];
+					if (masked && c.A < 128) c.A = 0;
+					Ptr[py * w + px] = c;
+				}
+			}
+		}
 	}
 }

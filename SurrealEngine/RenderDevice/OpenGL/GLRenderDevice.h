@@ -50,6 +50,26 @@ struct GLBloomPushConstants
 	float SampleWeights[8];
 };
 
+// ES 2.0 has no uniform buffers. These mirror structs feed plain uniforms.
+struct GLSceneUniformsES2
+{
+	mat4 ObjectToProjection;
+	mat4 ObjectToView;
+	vec4 NearClip;
+	vec4 PortalClip;
+	float HitIndex;
+	float Padding1, Padding2, Padding3;
+};
+
+struct GLPresentUniformsES2
+{
+	float Contrast;
+	float Saturation;
+	float Brightness;
+	float HdrScale;
+	vec4 GammaCorrection;
+};
+
 struct GLViewport
 {
 	float X;
@@ -117,10 +137,10 @@ public:
 	struct
 	{
 		std::shared_ptr<GLFramebuffer> Framebuffer;
-		std::shared_ptr<GLTexture2D> ColorBuffer;
+		std::shared_ptr<GLTexture> ColorBuffer;
 		std::shared_ptr<GLFramebuffer> HitFramebuffer;
-		std::shared_ptr<GLTexture2D> HitBuffer;
-		std::shared_ptr<GLTexture2D> DepthBuffer;
+		std::shared_ptr<GLTexture> HitBuffer;
+		std::shared_ptr<GLTexture> DepthBuffer;
 		std::shared_ptr<GLFramebuffer> PPFramebuffer[2];
 		std::shared_ptr<GLTexture2D> PPImage[2];
 		std::shared_ptr<GLFramebuffer> PPHitFramebuffer;
@@ -149,6 +169,7 @@ public:
 		std::shared_ptr<GLVertexShader> VertexShader;
 		std::shared_ptr<GLInputLayout> InputLayout;
 		std::shared_ptr<GLBuffer> VertexBuffer;
+		bool AttribsRecorded = false;
 		std::shared_ptr<GLBuffer> IndexBuffer;
 		std::shared_ptr<GLBuffer> ConstantBuffer;
 		std::shared_ptr<GLRasterizerState> RasterizerState[4];
@@ -168,6 +189,12 @@ public:
 		bool CpuVertexFallback = false;
 		GLSceneVertex* CpuVertexData = nullptr;
 		uint32_t* CpuIndexData = nullptr;
+		// ES 2.0 plain-uniform locations (0 on ES 3.0 / desktop).
+		int LocObjectToProjection = -1;
+		int LocObjectToView = -1;
+		int LocNearClip = -1;
+		int LocPortalClip = -1;
+		int LocHitIndex = -1;
 	} ScenePass;
 
 	static const int SceneVertexBufferSize = 16 * 1024;
@@ -198,6 +225,12 @@ public:
 
 	struct
 	{
+		// ES 2.0 plain-uniform locations (0 on ES 3.0 / desktop).
+		int LocContrast = -1;
+		int LocSaturation = -1;
+		int LocBrightness = -1;
+		int LocHdrScale = -1;
+		int LocGammaCorrection = -1;
 		std::shared_ptr<GLVertexShader> PPStep;
 		std::shared_ptr<GLInputLayout> PPStepLayout;
 		std::shared_ptr<GLBuffer> PPStepVertexBuffer;
@@ -214,6 +247,7 @@ public:
 
 	struct
 	{
+		int LocSampleWeights = -1; // ES 2.0 plain uniforms (0 on ES 3.0 / desktop)
 		std::shared_ptr<GLFragmentShader> Extract;
 		std::shared_ptr<GLFragmentShader> Combine;
 		std::shared_ptr<GLFragmentShader> BlurVertical;
@@ -271,6 +305,14 @@ private:
 	void UpdateLODBias();
 
 	void ReleaseSceneBuffers();
+	void UploadSceneConstants();
+	void UploadPresentConstants(const GLPresentPushConstants& pushconstants);
+	void UploadBloomConstants(const GLBloomPushConstants& pushconstants);
+	void BindSceneLayout();
+	void BindPPStepLayout();
+	void ApplySamplerState(int unit, int mode, GLTexture* texture);
+	void ResetGLStateCache();
+	void LogFrameStats();
 
 	void RunBloomPass();
 	void BlurStep(GLTexture2D* input, GLFramebuffer* output, bool vertical);
@@ -337,6 +379,8 @@ private:
 	GLPresentPushConstants GetGLPresentPushConstants();
 
 	bool VerticesMapped() const { return SceneVertices && SceneIndexes; }
+	bool UseES2() const;
+	std::shared_ptr<GLTexture> CreateRenderTargetTexture(GLenum internalformat, GLenum format, GLenum type);
 	void MapVertices(bool nextBuffer);
 	void UnmapVertices();
 
@@ -384,6 +428,27 @@ private:
 	int CurrentSizeY = 0;
 
 	int StencilRef = 0;
+
+	float RenderScale = 1.0f; // 0.75..1.0 scene-buffer scale on Android
+
+	// GL state cache: skip redundant calls so batches stay cheap.
+	GLuint CachedProgram = 0;
+	GLuint CachedBoundData[4] = {};   // last handle bound per texture unit (0..3)
+	GLuint CachedVBO = 0;
+	GLuint CachedEBO = 0;
+	GLuint CachedVAO = 0xFFFFFFFFu;
+	GLBlendState* CachedBlendState = nullptr;
+	GLDepthStencilState* CachedDepthStencilState = nullptr;
+	int CachedStencilRef = -1;
+	GLRasterizerState* CachedRasterizerState = nullptr;
+	GLuint CachedUBOs[2] = {};
+	uint64_t FrameCounter = 0;
+	int64_t LastFpsLogMs = 0;
+	uint64_t FramesSinceFpsLog = 0;
+	bool LogMilestones = true;
+
+	struct SamplerModeParam { GLint MinFilter=0, MagFilter=0, Wrap=0; GLfloat MinLod=0, LODBias=0, Anisotropy=1.0f; };
+	SamplerModeParam SamplerModeParams[16];
 };
 
 inline void GLRenderDevice::SetPipeline(ScenePipelineState* pipeline)

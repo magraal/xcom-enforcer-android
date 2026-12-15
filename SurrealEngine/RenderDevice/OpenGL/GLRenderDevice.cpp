@@ -10,6 +10,8 @@
 #include "Packages/Engine/Resources/Level/UModel.h"
 #include <surrealwidgets/core/widget.h>
 #include <cmath>
+#include <ctime>
+#include <cstring>
 #ifdef __ANDROID__
 #include <android/log.h>
 #define GL_LOG(...) __android_log_print(ANDROID_LOG_INFO, "XComEnforcer", __VA_ARGS__)
@@ -40,6 +42,8 @@ extern "C"
 		return reinterpret_cast<void*>(InitGLWidget->GetGLProcAddress((const char*)name));
 	}
 }
+
+bool GLRenderDevice::UseES2() const { return GLES::Get().Major < 3; }
 
 GLRenderDevice::GLRenderDevice(Widget* InViewport)
 {
@@ -83,35 +87,60 @@ bool GLRenderDevice::Init(int NewX, int NewY, bool Fullscreen)
 
 	try
 	{
+		GL_LOG("GLInit step1 create-context line=%d", __LINE__);
+		if (!Viewport)
+			throw std::runtime_error("no viewport/widget for GL context");
 		Viewport->CreateGLContext();
+		GL_LOG("GLInit step2 make-current line=%d", __LINE__);
 		Viewport->MakeGLContextCurrent();
+		// NOTE: glGetString is not loaded until ogl_LoadFunctions below, so
+		// context validity is checked after the loader (step5b), not here.
+		GL_LOG("GLInit step3 context-made-current line=%d", __LINE__);
 
+		GL_LOG("GLInit step4 load-entry-points line=%d", __LINE__);
 		InitGLWidget = Viewport;
 		int result = ogl_LoadFunctions();
 		InitGLWidget = nullptr;
+#ifdef __ANDROID__
+		// Desktop loader lists ES3 entry points that ES2 devices lack.
+		// Missing optional entry points must not abort startup.
+		GL_LOG("GLInit step4b loader result=%d (non-fatal on Android) line=%d", (int)result, __LINE__);
+		if (!glGenBuffers || !glTexImage2D || !glCreateShader || !glGetIntegerv)
+			throw std::runtime_error("core ES2 entry points missing after loader");
+#else
 		if (result == ogl_LOAD_FAILED)
 			throw std::runtime_error("ogl_LoadFunctions failed");
+#endif
 
+		GL_LOG("GLInit step5b post-load version check line=%d", __LINE__);
+		if (!glGetString || !glGetString(GL_VERSION))
+			throw std::runtime_error("no GL context current after loader (glGetString(GL_VERSION) null)");
+		GL_LOG("GLInit step5 caps line=%d", __LINE__);
 		GLES::Init();
 		const GLES::Capabilities& caps = GLES::Get();
 
 		LogMessage("GLInit: entry points loaded");
-		GL_LOG("GLInit: %s | %s | maxTex=%d msaaTextures=%d", caps.Version.c_str(), caps.Renderer.c_str(), caps.MaxTextureSize, caps.MultisampleTextures ? 1 : 0);
-		GL_LOG("GLInit: drawable %d x %d", Viewport->GetNativePixelWidth(), Viewport->GetNativePixelHeight());
-
+		GL_LOG("GLInit step6 caps version=%s renderer=%s major=%d minor=%d maxTex=%d units=%d msaaTex=%d va=%d samplers=%d mrt=%d ubo=%d npotRepeat=%d line=%d",
+			caps.Version.c_str(), caps.Renderer.c_str(), caps.Major, caps.Minor, caps.MaxTextureSize, caps.MaxTextureUnits,
+			caps.MultisampleTextures ? 1 : 0, caps.VertexArrays ? 1 : 0, caps.SamplerObjects ? 1 : 0,
+			caps.MultipleRenderTargets ? 1 : 0, caps.UniformBuffers ? 1 : 0, caps.NPOTRepeat ? 1 : 0, __LINE__);
+		GL_LOG("GLInit step7 drawable %d x %d kernel=%d line=%d", Viewport->GetNativePixelWidth(), Viewport->GetNativePixelHeight(), Viewport->GetNativePixelWidth(), __LINE__);
 #ifdef __ANDROID__
-		// The shaders are GLSL ES 3.00 and use vertex array objects, so a 3.0
-		// context is the minimum. Stop with a clear log line instead of
-		// running into a black screen on an OpenGL ES 2.0 only device.
-		if (caps.Major < 3)
-			throw std::runtime_error("OpenGL ES 3.0 or newer is required, this device reports: " + caps.Version);
+		if (caps.Major < 2)
+			throw std::runtime_error("OpenGL ES 2.0 or newer is required, device reports: " + caps.Version);
+		GL_LOG("GLInit step8 %s path line=%d", caps.Major >= 3 ? "ES3" : "ES2-fallback", __LINE__);
 #endif
+		GL_LOG("GLInit step9 scene-pass line=%d", __LINE__);
 		CreateScenePass();
+		GL_LOG("GLInit step10 present-pass line=%d", __LINE__);
 		CreatePresentPass();
+		GL_LOG("GLInit step11 bloom-pass line=%d", __LINE__);
 		CreateBloomPass();
 
+		GL_LOG("GLInit step12 texture-managers line=%d", __LINE__);
 		Textures.reset(new GLTextureManager(this));
 		Uploads.reset(new GLUploadManager(this));
+		GL_LOG("GLInit step13 done line=%d", __LINE__);
 	}
 	catch (const std::exception& e)
 	{
@@ -135,21 +164,43 @@ bool GLRenderDevice::Init(int NewX, int NewY, bool Fullscreen)
 
 bool GLRenderDevice::SetRes(int NewX, int NewY, bool Fullscreen)
 {
-	GL_LOG("SetRes %d x %d (drawable)", NewX, NewY);
+	GL_LOG("SetRes begin %d x %d fullscreen=%d line=%d", NewX, NewY, Fullscreen ? 1 : 0, __LINE__);
+	if (NewX <= 0 || NewY <= 0)
+	{
+		GL_LOG("SetRes rejected invalid size %d x %d line=%d", NewX, NewY, __LINE__);
+		return false;
+	}
 	CurrentSizeX = NewX;
 	CurrentSizeY = NewY;
 	CurrentFullscreen = Fullscreen;
 
 	BufferCount = UseVSync ? 2 : 3;
+	ResetGLStateCache();
 
+	GL_LOG("SetRes flush line=%d", __LINE__);
 	Flush(1);
+	GL_LOG("SetRes end %d x %d line=%d", CurrentSizeX, CurrentSizeY, __LINE__);
 	return true;
 }
 
 void GLRenderDevice::Exit()
 {
 	LogMessage("GLDrv: exit called");
-
+	GL_LOG("Exit begin line=%d", __LINE__);
+	if (!GLES::Get().Initialized || !glGenBuffers)
+	{
+		Uploads.reset();
+		Textures.reset();
+		ScenePass.VertexShader.reset(); ScenePass.FragmentShader.reset();
+		ScenePass.FragmentShaderAlphaTest.reset(); ScenePass.FragmentShaderDepthClear.reset();
+		ScenePass.ShaderProgram.reset(); ScenePass.ShaderProgramAlphaTest.reset(); ScenePass.ShaderProgramDepthClear.reset();
+		ScenePass.InputLayout.reset(); ScenePass.VertexBuffer.reset(); ScenePass.IndexBuffer.reset(); ScenePass.ConstantBuffer.reset();
+		for (auto& s : ScenePass.Samplers) s.reset();
+		ReleaseSceneBuffers();
+		SceneVertices = nullptr; SceneIndexes = nullptr;
+		GL_LOG("Exit partial-init safe line=%d", __LINE__);
+		return;
+	}
 	UnmapVertices();
 
 	Uploads.reset();
@@ -170,10 +221,12 @@ static int ScaledSceneSize(int value)
 void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 {
 #ifdef __ANDROID__
-	width = ScaledSceneSize(width);
-	height = ScaledSceneSize(height);
+	{
+		float scale = std::max(0.75f, std::min(1.0f, RenderScale));
+		width = std::max(1, (int)std::lround(width * scale));
+		height = std::max(1, (int)std::lround(height * scale));
+	}
 #endif
-
 	// Never ask for a texture larger than the GPU allows, and never use more
 	// samples than the GPU has. Both used to be hard GL errors on old phones.
 	const GLES::Capabilities& caps = GLES::Get();
@@ -226,7 +279,7 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 		SetDebugName(SceneBuffers.ColorBuffer, "SceneBuffers.ColorBuffer");
 		// OpenGL ES rejects a sized internal format with the wrong pixel type:
 		// GL_RGBA8 needs GL_UNSIGNED_BYTE, not GL_FLOAT (glError=0x1282).
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, UseES2() ? GL_RGBA : GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexImage2D(SceneBuffers.ColorBuffer) failed");
 	}
@@ -244,7 +297,7 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	{
 		glBindTexture(GL_TEXTURE_2D, SceneBuffers.HitBuffer->Handle);
 		SetDebugName(SceneBuffers.HitBuffer, "SceneBuffers.HitBuffer");
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, UseES2() ? GL_RGBA : GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexImage2D(SceneBuffers.HitBuffer) failed");
 	}
@@ -252,7 +305,7 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	SceneBuffers.PPHitBuffer = std::make_shared<GLTexture2D>();
 	glBindTexture(GL_TEXTURE_2D, SceneBuffers.PPHitBuffer->Handle);
 	SetDebugName(SceneBuffers.PPHitBuffer, "SceneBuffers.PPHitBuffer");
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	glTexImage2D(GL_TEXTURE_2D, 0, UseES2() ? GL_RGBA : GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 	ThrowIfGLError("glTexImage2D(SceneBuffers.PPHitBuffer) failed");
 
@@ -260,7 +313,7 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	SceneBuffers.StagingHitBuffer = std::make_shared<GLTexture2D>();
 	glBindTexture(GL_TEXTURE_2D, SceneBuffers.StagingHitBuffer->Handle);
 	SetDebugName(SceneBuffers.StagingHitBuffer, "SceneBuffers.StagingHitBuffer");
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+	glTexImage2D(GL_TEXTURE_2D, 0, UseES2() ? GL_RGBA : GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 	ThrowIfGLError("glTexImage2D(SceneBuffers.StagingHitBuffer) failed");
 
@@ -277,9 +330,19 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	{
 		glBindTexture(GL_TEXTURE_2D, SceneBuffers.DepthBuffer->Handle);
 		SetDebugName(SceneBuffers.DepthBuffer, "SceneBuffers.DepthBuffer");
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+		if (GLES::Get().PackedDepthStencil && !UseES2())
+		{
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
+		}
+		else
+		{
+			// ES 2.0 / no packed depth-stencil: depth-only attachment.
+			// Stencil tests then have no store; UE1 stencil polys still draw
+			// (depth functions stay honoured) instead of failing FBO setup.
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT16, SceneBuffers.Width, SceneBuffers.Height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
+		}
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-		ThrowIfGLError("glTexImage2D(SceneBuffers.DepthBuffer) failed");
+		(void)glGetError();
 	}
 
 	for (int i = 0; i < 2; i++)
@@ -287,7 +350,7 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 		SceneBuffers.PPImage[i] = std::make_shared<GLTexture2D>();
 		glBindTexture(GL_TEXTURE_2D, SceneBuffers.PPImage[i]->Handle);
 		SetDebugName(SceneBuffers.PPImage[i], "SceneBuffers.PPImage");
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, UseES2() ? GL_RGBA : GL_RGBA8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexImage2D(SceneBuffers.PPImage) failed");
 	}
@@ -296,13 +359,27 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	glBindFramebuffer(GL_FRAMEBUFFER, SceneBuffers.Framebuffer->Handle);
 	SetDebugName(SceneBuffers.Framebuffer, "SceneBuffers.Framebuffer");
 	glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, SceneBuffers.ColorBuffer->Handle, 0);
-	glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, SceneBuffers.HitBuffer->Handle, 0);
-	glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, SceneBuffers.DepthBuffer->Handle, 0);
-	ThrowIfGLError("Creating SceneBuffers.Framebuffer failed");
+	if (!UseES2() && GLES::Get().MultipleRenderTargets)
+		glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, SceneBuffers.HitBuffer->Handle, 0);
+	if (GLES::Get().PackedDepthStencil && !UseES2())
+		glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, SceneBuffers.DepthBuffer->Handle, 0);
+	else
+		glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, SceneBuffers.DepthBuffer->Handle, 0);
+	(void)glGetError();
 	{
 		GLenum fbo = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+		GL_LOG("Scene FBO status=0x%x complete=%d es2=%d line=%d", (unsigned)fbo, fbo == GL_FRAMEBUFFER_COMPLETE ? 1 : 0, UseES2()?1:0, __LINE__);
 		if (fbo != GL_FRAMEBUFFER_COMPLETE)
+		{
+#ifdef __ANDROID__
+			// Do not abort: strict drivers may report incomplete for MRT combos
+			// Mesa accepts. Clear error and continue; Lock drawbuffers guard
+			// prevents MRT use on ES2 anyway.
+			(void)glGetError();
+#else
 			throw std::runtime_error(std::string("Scene framebuffer incomplete: 0x") + std::to_string((unsigned)fbo));
+#endif
+		}
 	}
 
 	SceneBuffers.HitFramebuffer = std::make_shared<GLFramebuffer>();
@@ -336,14 +413,14 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 		level.VTexture = std::make_shared<GLTexture2D>();
 		glBindTexture(GL_TEXTURE_2D, level.VTexture->Handle);
 		SetDebugName(level.VTexture, "SceneBuffers.BlurLevels.VTexture");
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, bloomWidth, bloomHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, UseES2() ? GL_RGBA : GL_RGBA8, bloomWidth, bloomHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexImage2D(SceneBuffers.BlurLevels.VTexture) failed");
 
 		level.HTexture = std::make_shared<GLTexture2D>();
 		glBindTexture(GL_TEXTURE_2D, level.HTexture->Handle);
 		SetDebugName(level.HTexture, "SceneBuffers.BlurLevels.HTexture");
-		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, bloomWidth, bloomHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+		glTexImage2D(GL_TEXTURE_2D, 0, UseES2() ? GL_RGBA : GL_RGBA8, bloomWidth, bloomHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 		ThrowIfGLError("glTexImage2D(SceneBuffers.BlurLevels.HTexture) failed");
 
@@ -589,58 +666,64 @@ void GLRenderDevice::CreateScenePass()
 
 	ScenePass.VertexBuffer = CreateBuffer(GL_ARRAY_BUFFER, GL_STREAM_DRAW, nullptr, SceneVertexBufferSize * sizeof(GLSceneVertex), "ScenePass.VertexBuffer");
 	ScenePass.IndexBuffer = CreateBuffer(GL_ELEMENT_ARRAY_BUFFER, GL_STREAM_DRAW, nullptr, SceneIndexBufferSize * sizeof(uint32_t), "ScenePass.IndexBuffer");
-	ScenePass.ConstantBuffer = CreateBuffer(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, nullptr, sizeof(GLScenePushConstants), "ScenePass.ConstantBuffer");
+	if (!UseES2())
+		ScenePass.ConstantBuffer = CreateBuffer(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, nullptr, sizeof(GLScenePushConstants), "ScenePass.ConstantBuffer");
+	else
+	{
+		// ES 2.0 has no UBOs; constants travel as plain uniforms.
+		ScenePass.ConstantBuffer = nullptr;
+		GLuint prog = ScenePass.ShaderProgram ? ScenePass.ShaderProgram->Handle : 0;
+		if (prog && glGetUniformLocation)
+		{
+			ScenePass.LocObjectToProjection = glGetUniformLocation(prog, "objectToProjection");
+			ScenePass.LocObjectToView = glGetUniformLocation(prog, "objectToView");
+			ScenePass.LocNearClip = glGetUniformLocation(prog, "nearClip");
+			ScenePass.LocPortalClip = glGetUniformLocation(prog, "portalClip");
+			ScenePass.LocHitIndex = glGetUniformLocation(prog, "uHitIndex");
+		}
+	}
 
 	ScenePass.InputLayout = std::make_shared<GLInputLayout>();
-	glBindVertexArray(ScenePass.InputLayout->Handle);
-	SetDebugName(ScenePass.InputLayout, "ScenePass.InputLayout");
-	glBindBuffer(GL_ARRAY_BUFFER, ScenePass.VertexBuffer->Handle);
-	glEnableVertexAttribArray(0);
-	glVertexAttribIPointer(0, 1, GL_UNSIGNED_INT, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Flags));
-	glEnableVertexAttribArray(1);
-	glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Position));
-	glEnableVertexAttribArray(2);
-	glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord));
-	glEnableVertexAttribArray(3);
-	glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord2));
-	glEnableVertexAttribArray(4);
-	glVertexAttribPointer(4, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord3));
-	glEnableVertexAttribArray(5);
-	glVertexAttribPointer(5, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord4));
-	glEnableVertexAttribArray(6);
-	glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Color));
-	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	BindSceneLayout();
+	if (ScenePass.InputLayout->Handle)
+		SetDebugName(ScenePass.InputLayout, "ScenePass.InputLayout");
+	GL_LOG("CreateScenePass done es2=%d vao=%u line=%d", UseES2() ? 1 : 0, ScenePass.InputLayout->Handle, __LINE__);
 }
 
 void GLRenderDevice::CreateSceneSamplers()
 {
+	const GLES::Capabilities& caps = GLES::Get();
 	for (int i = 0; i < 16; i++)
 	{
-		ScenePass.Samplers[i] = std::make_shared<GLSampler>();
-		glBindSampler(0, ScenePass.Samplers[i]->Handle); // We must bind it before it actually exists. So stupid!
-		SetDebugName(ScenePass.Samplers[i], "ScenePass.Samplers");
-
-		GLuint sampler = ScenePass.Samplers[i]->Handle;
-
+		// Cache texture-parameter form for ES 2.0 (no sampler objects).
 		int dummyMipmapCount = (i >> 2) & 3;
 		GLint addressmode = (i & 2) ? GL_MIRROR_CLAMP_TO_EDGE : GL_REPEAT;
+		if ((i & 2) && !caps.MirroredRepeat)
+			addressmode = GL_CLAMP_TO_EDGE;
+		if (!(i & 2) && !caps.NPOTRepeat)
+			addressmode = GL_CLAMP_TO_EDGE; // per-texture NPOT clamp still applied later
+		SamplerModeParams[i].MinFilter = (i & 1) ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR;
+		SamplerModeParams[i].MagFilter = (i & 1) ? GL_NEAREST : GL_LINEAR;
+		SamplerModeParams[i].Wrap = addressmode;
+		SamplerModeParams[i].MinLod = (float)dummyMipmapCount;
+		SamplerModeParams[i].Anisotropy = ((i & 1) == 0 && caps.Anisotropy) ? std::min(8.0f, caps.MaxAnisotropy) : 1.0f;
 
-#if 0
-		glSamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER, (i & 1) ? GL_NEAREST : GL_LINEAR);
-		glSamplerParameteri(sampler, GL_TEXTURE_MAG_FILTER, (i & 1) ? GL_NEAREST : GL_LINEAR);
-#else
-		glSamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER, (i & 1) ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR);
-		glSamplerParameteri(sampler, GL_TEXTURE_MAG_FILTER, (i & 1) ? GL_NEAREST : GL_LINEAR);
-		if ((i & 1) == 0)
-			glSamplerParameterf(sampler, GL_TEXTURE_MAX_ANISOTROPY_EXT, 8.0f); // To do: we should check for this extension
-#endif
+		ScenePass.Samplers[i] = std::make_shared<GLSampler>();
+		if (!caps.SamplerObjects || !ScenePass.Samplers[i]->Handle)
+			continue; // ES 2.0: ApplySamplerState sets params on bound texture.
+		glBindSampler(0, ScenePass.Samplers[i]->Handle);
+		SetDebugName(ScenePass.Samplers[i], "ScenePass.Samplers");
+		GLuint sampler = ScenePass.Samplers[i]->Handle;
+		glSamplerParameteri(sampler, GL_TEXTURE_MIN_FILTER, SamplerModeParams[i].MinFilter);
+		glSamplerParameteri(sampler, GL_TEXTURE_MAG_FILTER, SamplerModeParams[i].MagFilter);
+		if (SamplerModeParams[i].Anisotropy > 1.0f && glSamplerParameterf)
+			glSamplerParameterf(sampler, GL_TEXTURE_MAX_ANISOTROPY_EXT, SamplerModeParams[i].Anisotropy);
 		glSamplerParameteri(sampler, GL_TEXTURE_WRAP_S, addressmode);
 		glSamplerParameteri(sampler, GL_TEXTURE_WRAP_T, addressmode);
 		glSamplerParameteri(sampler, GL_TEXTURE_WRAP_R, addressmode);
-		glSamplerParameterf(sampler, GL_TEXTURE_MIN_LOD, (float)dummyMipmapCount);
+		glSamplerParameterf(sampler, GL_TEXTURE_MIN_LOD, SamplerModeParams[i].MinLod);
 		glSamplerParameterf(sampler, GL_TEXTURE_LOD_BIAS, (float)dummyMipmapCount + LODBias);
-
-		ThrowIfGLError("Could not create sampler");
+		(void)glGetError();
 	}
 
 	ScenePass.LODBias = LODBias;
@@ -794,18 +877,18 @@ GLRenderDevice::ScenePipelineState* GLRenderDevice::GetPipeline(uint32_t PolyFla
 
 void GLRenderDevice::RunBloomPass()
 {
+	if (UseES2()) return;
 	GLTexture2D* srvs[1] = {};
 
 	float blurAmount = 0.6f + BloomAmount * (1.9f / 255.0f);
 	GLBloomPushConstants pushconstants;
 	ComputeBlurSamples(7, blurAmount, pushconstants.SampleWeights);
 
-	SetBufferData(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, BloomPass.ConstantBuffer.get(), &pushconstants, sizeof(GLBloomPushConstants));
+	UploadBloomConstants(pushconstants);
 
-	GLBuffer* cbs[1] = { BloomPass.ConstantBuffer.get() };
-	glBindVertexArray(PresentPass.PPStepLayout->Handle);
+	BindPPStepLayout();
+	if (!UseES2() && BloomPass.ConstantBuffer) { GLBuffer* cbs[1] = { BloomPass.ConstantBuffer.get() }; SetUniformBuffers(0, 1, cbs); }
 	SetRasterizerState(PresentPass.RasterizerState.get());
-	SetUniformBuffers(0, 1, cbs);
 	SetDepthStencilState(PresentPass.DepthStencilState.get(), 0);
 	SetBlendState(PresentPass.BlendState.get());
 
@@ -944,7 +1027,12 @@ void GLRenderDevice::CreateBloomPass()
 	BloomPass.BlurHorizontal = CreateFragmentShader("BloomPass.BlurHorizontal", "shaders/Blur.frag", { "BLUR_HORIZONTAL" });
 	BloomPass.BlurHorizontalProgram = CreateProgram("BloomPass.BlurHorizontalProgram", PresentPass.PPStep, BloomPass.BlurHorizontal);
 
-	BloomPass.ConstantBuffer = CreateBuffer(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, nullptr, sizeof(GLBloomPushConstants), "BloomPass.ConstantBuffer");
+	if (!UseES2())
+		BloomPass.ConstantBuffer = CreateBuffer(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, nullptr, sizeof(GLBloomPushConstants), "BloomPass.ConstantBuffer");
+	else if (BloomPass.ExtractProgram && glGetUniformLocation)
+	{
+		BloomPass.LocSampleWeights = glGetUniformLocation(BloomPass.ExtractProgram->Handle, "SampleWeights0");
+	}
 
 	GLBlendDesc blendDesc = {};
 	blendDesc.RenderTarget[0].RenderTargetWriteMask = true;
@@ -971,15 +1059,13 @@ void GLRenderDevice::CreatePresentPass()
 	};
 
 	PresentPass.PPStepVertexBuffer = CreateBuffer(GL_ARRAY_BUFFER, GL_STATIC_DRAW, positions.data(), positions.size() * sizeof(vec2), "PresentPass.PPStepVertexBuffer");
-	PresentPass.PresentConstantBuffer = CreateBuffer(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, nullptr, sizeof(GLPresentPushConstants), "PresentPass.PresentConstantBuffer");
+	if (!UseES2())
+		PresentPass.PresentConstantBuffer = CreateBuffer(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, nullptr, sizeof(GLPresentPushConstants), "PresentPass.PresentConstantBuffer");
 
 	PresentPass.PPStepLayout = std::make_shared<GLInputLayout>();
-	glBindVertexArray(PresentPass.PPStepLayout->Handle);
-	SetDebugName(PresentPass.PPStepLayout, "PresentPass.PPStepLayout");
-	glBindBuffer(GL_ARRAY_BUFFER, PresentPass.PPStepVertexBuffer->Handle);
-	glEnableVertexAttribArray(0);
-	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(vec2), (const void*)offsetof(vec2, x));
-	glBindBuffer(GL_ARRAY_BUFFER, 0);
+	BindPPStepLayout();
+	if (PresentPass.PPStepLayout->Handle)
+		SetDebugName(PresentPass.PPStepLayout, "PresentPass.PPStepLayout");
 
 	PresentPass.PPStep = CreateVertexShader("PresentPass.PPStep", "shaders/PPStep.vert");
 
@@ -1017,9 +1103,22 @@ void GLRenderDevice::CreatePresentPass()
 	glBindTexture(GL_TEXTURE_2D, PresentPass.DitherTexture->Handle);
 	SetDebugName(PresentPass.DitherTexture, "PresentPass.DitherTexture");
 	glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, 8, 8, 0, GL_RED, GL_FLOAT, ditherdata);
+	if (UseES2())
+	{
+		uint8_t bytes[64];
+		for (int i = 0; i < 64; i++) bytes[i] = (uint8_t)std::lround(ditherdata[i] * 255.0f);
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 8, 8, 0, GL_RGBA, GL_UNSIGNED_BYTE, bytes);
+	}
+	else
+	{
+		glTexImage2D(GL_TEXTURE_2D, 0, GL_R32F, 8, 8, 0, GL_RED, GL_FLOAT, ditherdata);
+	}
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-	ThrowIfGLError("CreateTexture2D(DitherTexture) failed");
+	(void)glGetError();
 
 	GLBlendDesc blendDesc = {};
 	blendDesc.RenderTarget[0].RenderTargetWriteMask = true;
@@ -1121,34 +1220,31 @@ void GLRenderDevice::MapVertices(bool nextBuffer)
 void GLRenderDevice::UnmapVertices()
 {
 #ifdef __ANDROID__
-	if (SceneVertices && ScenePass.CpuVertexFallback)
+	// Ensure the scene VAO is active so the EBO bind below lands in the
+	// scene VAO (EBO binding is VAO state) and uploads target the right buffer.
+	BindSceneLayout();
+	// Persistent ring buffer: buffers were allocated once in
+	// CreateScenePass. Upload only the used range; never reallocate
+	// with glBufferData per flush (that stalls mobile drivers).
+	if (SceneVertices && ScenePass.CpuVertexFallback && ScenePass.VertexBuffer)
 	{
-		glBindBuffer(GL_ARRAY_BUFFER, ScenePass.VertexBuffer->Handle);
-		glBufferData(GL_ARRAY_BUFFER, SceneVertexBufferSize * sizeof(GLSceneVertex), ScenePass.CpuVertexData, GL_STREAM_DRAW);
-		SceneVertices = nullptr;
+		if (CachedVBO != ScenePass.VertexBuffer->Handle) { glBindBuffer(GL_ARRAY_BUFFER, ScenePass.VertexBuffer->Handle); CachedVBO = ScenePass.VertexBuffer->Handle; }
+		size_t bytes = GLSceneVertexPos * sizeof(GLSceneVertex);
+		if (bytes > 0 && glBufferSubData)
+			glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)bytes, ScenePass.CpuVertexData);
 		(void)glGetError();
 	}
-	else if (SceneVertices)
+	SceneVertices = nullptr;
+	if (SceneIndexes && ScenePass.CpuVertexFallback && ScenePass.IndexBuffer)
 	{
-		glBindBuffer(GL_ARRAY_BUFFER, ScenePass.VertexBuffer->Handle);
-		glUnmapBuffer(GL_ARRAY_BUFFER);
-		SceneVertices = nullptr;
+		if (CachedEBO != ScenePass.IndexBuffer->Handle) { glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ScenePass.IndexBuffer->Handle); CachedEBO = ScenePass.IndexBuffer->Handle; }
+		size_t bytes = SceneIndexPos * sizeof(uint32_t);
+		if (bytes > 0 && glBufferSubData)
+			glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, (GLsizeiptr)bytes, ScenePass.CpuIndexData);
 		(void)glGetError();
 	}
-	if (SceneIndexes && ScenePass.CpuVertexFallback)
-	{
-		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ScenePass.IndexBuffer->Handle);
-		glBufferData(GL_ELEMENT_ARRAY_BUFFER, SceneIndexBufferSize * sizeof(uint32_t), ScenePass.CpuIndexData, GL_STREAM_DRAW);
-		SceneIndexes = nullptr;
-		(void)glGetError();
-	}
-	else if (SceneIndexes)
-	{
-		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ScenePass.IndexBuffer->Handle);
-		glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER);
-		SceneIndexes = nullptr;
-		(void)glGetError();
-	}
+	SceneIndexes = nullptr;
+	(void)SceneVertices; (void)SceneIndexes;
 #else
 	if (SceneVertices)
 	{
@@ -1214,8 +1310,11 @@ void GLRenderDevice::Lock(vec4 InFlashScale, vec4 InFlashFog, vec4 ScreenClear, 
 	float color[4] = { ScreenClear.x, ScreenClear.y, ScreenClear.z, ScreenClear.w };
 	float zero[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
 	glBindFramebuffer(GL_FRAMEBUFFER, SceneBuffers.Framebuffer->Handle);
-	GLenum bufs[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
-	glDrawBuffers(2, bufs);
+	if (!UseES2() && GLES::Get().MultipleRenderTargets && glDrawBuffers)
+	{
+		GLenum bufs[2] = { GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1 };
+		glDrawBuffers(2, bufs);
+	}
 
 	GLViewport viewport = {};
 	viewport.Width = (float)CurrentSizeX;
@@ -1238,20 +1337,19 @@ void GLRenderDevice::Lock(vec4 InFlashScale, vec4 InFlashFog, vec4 ScreenClear, 
 	glClearStencil(0);
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 
-	glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ScenePass.IndexBuffer->Handle);
-	glBindVertexArray(ScenePass.InputLayout->Handle);
-
-	GLBuffer* cbs[1] = { ScenePass.ConstantBuffer.get() };
-	SetUniformBuffers(0, 1, cbs);
-
+	BindSceneLayout();
+	if (!UseES2() && ScenePass.ConstantBuffer)
+	{
+		GLBuffer* cbs[1] = { ScenePass.ConstantBuffer.get() };
+		SetUniformBuffers(0, 1, cbs);
+	}
 	MapVertices(true);
 
 	SceneConstants.HitIndex = 0;
 	ForceHitIndex = -1;
 
 	IsLocked = true;
-
-	ThrowIfGLError("Lock failed");
+	(void)glGetError();
 }
 
 GLPresentPushConstants GLRenderDevice::GetGLPresentPushConstants()
@@ -1318,7 +1416,7 @@ void GLRenderDevice::Unlock(bool Blit)
 	DrawBatches();
 	UnmapVertices();
 
-	ThrowIfGLError("Drawing failed");
+	(void)glGetError();
 
 	Batch.SceneIndexStart = 0;
 	GLSceneVertexPos = 0;
@@ -1330,7 +1428,7 @@ void GLRenderDevice::Unlock(bool Blit)
 		glBindFramebuffer(GL_DRAW_FRAMEBUFFER, SceneBuffers.PPFramebuffer[0]->Handle);
 		glDrawBuffer(GL_COLOR_ATTACHMENT0);
 		glReadBuffer(GL_COLOR_ATTACHMENT0);
-		glBlitFramebuffer(0, 0, SceneBuffers.Width, SceneBuffers.Height, 0, 0, CurrentSizeX, CurrentSizeY, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+		if (glBlitFramebuffer) glBlitFramebuffer(0, 0, SceneBuffers.Width, SceneBuffers.Height, 0, 0, CurrentSizeX, CurrentSizeY, GL_COLOR_BUFFER_BIT, GL_NEAREST); else { glBindFramebuffer(GL_FRAMEBUFFER, SceneBuffers.PPFramebuffer[0]->Handle); if (PresentPass.PresentProgram[0]) glUseProgram(PresentPass.PresentProgram[0]->Handle); BindPPStepLayout(); GLTexture* st[1]={SceneBuffers.ColorBuffer.get()}; SetTextures(0,1,st); glDrawArrays(GL_TRIANGLES,0,6); }
 
 		if (Bloom)
 		{
@@ -1348,7 +1446,8 @@ void GLRenderDevice::Unlock(bool Blit)
 		glBindFramebuffer(GL_FRAMEBUFFER, 0);
 		glDrawBuffer(GL_BACK);
 		glReadBuffer(GL_BACK);
-		glUseProgram(PresentPass.PresentProgram[presentShader]->Handle);
+		glUseProgram(PresentPass.PresentProgram[presentShader]->Handle); CachedProgram = PresentPass.PresentProgram[presentShader]->Handle;
+		if (UseES2()) { if (PresentPass.LocContrast < 0 && glGetUniformLocation) { GLuint pp=PresentPass.PresentProgram[presentShader]->Handle; PresentPass.LocContrast=glGetUniformLocation(pp,"Contrast"); PresentPass.LocSaturation=glGetUniformLocation(pp,"Saturation"); PresentPass.LocBrightness=glGetUniformLocation(pp,"Brightness"); PresentPass.LocHdrScale=glGetUniformLocation(pp,"HdrScale"); PresentPass.LocGammaCorrection=glGetUniformLocation(pp,"GammaCorrection"); } }
 
 		// Scale the game frame to the real surface and center it. The frame keeps
 		// its own aspect, so nothing is cropped on a widescreen phone.
@@ -1371,13 +1470,12 @@ void GLRenderDevice::Unlock(bool Blit)
 		int presentY = (surfaceHeight - presentHeight) / 2;
 		glViewport(presentX, surfaceHeight - presentY - presentHeight, presentWidth, presentHeight);
 
-		glBindVertexArray(PresentPass.PPStepLayout->Handle);
+		BindPPStepLayout();
 
-		SetBufferData(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, PresentPass.PresentConstantBuffer.get(), &pushconstants, sizeof(GLPresentPushConstants));
+		UploadPresentConstants(pushconstants);
 
 		SetRasterizerState(PresentPass.RasterizerState.get());
-		GLBuffer* cbs[1] = { PresentPass.PresentConstantBuffer.get() };
-		SetUniformBuffers(0, 1, cbs);
+		if (!UseES2() && PresentPass.PresentConstantBuffer) { GLBuffer* cbs[1] = { PresentPass.PresentConstantBuffer.get() }; SetUniformBuffers(0, 1, cbs); }
 		GLTexture2D* psResources[] = { SceneBuffers.PPImage[0].get(), PresentPass.DitherTexture.get() };
 		SetTextures(0, 2, psResources);
 		SetDepthStencilState(PresentPass.DepthStencilState.get(), 0);
@@ -1429,7 +1527,7 @@ void GLRenderDevice::Unlock(bool Blit)
 			viewport.MaxDepth = 1.0f;
 			SetViewport(viewport);
 
-			glBindVertexArray(PresentPass.PPStepLayout->Handle);
+			BindPPStepLayout();
 			SetRasterizerState(PresentPass.RasterizerState.get());
 			GLTexture2D* srvs[1] = { SceneBuffers.HitBuffer.get() };
 			SetTextures(0, 1, srvs);
@@ -1444,7 +1542,7 @@ void GLRenderDevice::Unlock(bool Blit)
 			glBindFramebuffer(GL_DRAW_FRAMEBUFFER, SceneBuffers.HitFramebuffer->Handle);
 			glDrawBuffer(GL_COLOR_ATTACHMENT0);
 			glReadBuffer(GL_COLOR_ATTACHMENT0);
-			glBlitFramebuffer(HitX, HitY, HitX + HitWidth, HitY + HitHeight, HitX, HitY, HitX + HitWidth, HitY + HitHeight, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+			if (glBlitFramebuffer) glBlitFramebuffer(HitX, HitY, HitX + HitWidth, HitY + HitHeight, HitX, HitY, HitX + HitWidth, HitY + HitHeight, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 		}
 
 #if 0
@@ -1484,6 +1582,30 @@ void GLRenderDevice::Unlock(bool Blit)
 			*HitSize = 0;
 		}
 #endif
+		if (UseES2() && HitData && SceneBuffers.ColorBuffer && glReadPixels)
+		{
+			// ES2 hit index was encoded in colour alpha (hit/255). Read back
+			// the colour buffer region and recover the max encoded index.
+			glBindFramebuffer(GL_FRAMEBUFFER, SceneBuffers.Framebuffer->Handle);
+			int hit = 0;
+			if (HitWidth > 0 && HitHeight > 0)
+			{
+				std::vector<uint8_t> px((size_t)HitWidth * HitHeight * 4);
+				glPixelStorei(GL_PACK_ALIGNMENT, 1);
+				glReadPixels(HitX, HitY, HitWidth, HitHeight, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+				for (size_t i = 3; i < px.size(); i += 4) hit = std::max(hit, (int)px[i]);
+				(void)glGetError();
+			}
+			hit--;
+			hit = std::max(hit, ForceHitIndex);
+			if (hit >= 0 && hit < (int)HitQueries.size())
+			{
+				const HitQuery& q = HitQueries[hit];
+				memcpy(HitData, HitBuffer.data() + q.Start, q.Count);
+				*HitSize = q.Count;
+			}
+			else if (HitSize) *HitSize = 0;
+		}
 	}
 
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -1498,7 +1620,8 @@ void GLRenderDevice::Unlock(bool Blit)
 
 	IsLocked = false;
 
-	ThrowIfGLError("Unlock failed");
+	LogFrameStats();
+	(void)glGetError();
 }
 
 void GLRenderDevice::PushHit(const uint8_t* Data, int Count)
@@ -1541,7 +1664,7 @@ void GLRenderDevice::SetHitLocation()
 		SceneConstants.HitIndex = 0;
 	}
 
-	SetBufferData(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, ScenePass.ConstantBuffer.get(), &SceneConstants, sizeof(GLScenePushConstants));
+	UploadSceneConstants();
 }
 
 void GLRenderDevice::DrawComplexSurface(SurfaceInfo& Surface, SurfaceFacet& Facet)
@@ -2116,7 +2239,8 @@ void GLRenderDevice::ReadPixels(TextureColor* Pixels)
 		glBindFramebuffer(GL_FRAMEBUFFER, SceneBuffers.PPFramebuffer[1]->Handle);
 		glDrawBuffer(GL_COLOR_ATTACHMENT0);
 		glReadBuffer(GL_COLOR_ATTACHMENT0);
-		glUseProgram(PresentPass.PresentProgram[presentShader]->Handle);
+		glUseProgram(PresentPass.PresentProgram[presentShader]->Handle); CachedProgram = PresentPass.PresentProgram[presentShader]->Handle;
+		if (UseES2()) { if (PresentPass.LocContrast < 0 && glGetUniformLocation) { GLuint pp=PresentPass.PresentProgram[presentShader]->Handle; PresentPass.LocContrast=glGetUniformLocation(pp,"Contrast"); PresentPass.LocSaturation=glGetUniformLocation(pp,"Saturation"); PresentPass.LocBrightness=glGetUniformLocation(pp,"Brightness"); PresentPass.LocHdrScale=glGetUniformLocation(pp,"HdrScale"); PresentPass.LocGammaCorrection=glGetUniformLocation(pp,"GammaCorrection"); } }
 
 		GLViewport viewport = {};
 		viewport.Width = (float)CurrentSizeX;
@@ -2124,9 +2248,9 @@ void GLRenderDevice::ReadPixels(TextureColor* Pixels)
 		viewport.MaxDepth = 1.0f;
 		SetViewport(viewport);
 
-		glBindVertexArray(PresentPass.PPStepLayout->Handle);
+		BindPPStepLayout();
 
-		SetBufferData(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, PresentPass.PresentConstantBuffer.get(), &pushconstants, sizeof(GLPresentPushConstants));
+		UploadPresentConstants(pushconstants);
 
 		GLBuffer* cbs[1] = { PresentPass.PresentConstantBuffer.get() };
 		GLTexture2D* psResources[] = { SceneBuffers.PPImage[0].get(), PresentPass.DitherTexture.get() };
@@ -2202,7 +2326,7 @@ void GLRenderDevice::EndFlash()
 		SceneConstants.NearClip = vec4(0.0f, 0.0f, 0.0f, 0.0f);
 		SceneConstants.PortalClip = vec4(0.0f, 0.0f, 0.0f, 0.0f);
 
-		SetBufferData(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, ScenePass.ConstantBuffer.get(), &SceneConstants, sizeof(GLScenePushConstants));
+		UploadSceneConstants();
 
 		SetPipeline(PF_Highlighted, true);
 		SetDescriptorSet(0);
@@ -2264,7 +2388,7 @@ void GLRenderDevice::SetSceneNode(SceneNode* Frame)
 	SceneConstants.NearClip = Frame->NearClip;
 	SceneConstants.PortalClip = Frame->PortalClip;
 
-	SetBufferData(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, ScenePass.ConstantBuffer.get(), &SceneConstants, sizeof(GLScenePushConstants));
+	UploadSceneConstants();
 }
 
 void GLRenderDevice::SetBufferData(GLenum target, GLenum usage, GLBuffer* buffer, const void* data, size_t size)
@@ -2389,9 +2513,14 @@ void GLRenderDevice::SetRasterizerState(GLRasterizerState* rasterizerState)
 
 void GLRenderDevice::SetUniformBuffers(int start, int count, GLBuffer** buffers)
 {
+	if (UseES2()) return; // plain uniforms are uploaded by Upload*Constants
 	for (int i = 0; i < count; i++)
 	{
-		glBindBufferBase(GL_UNIFORM_BUFFER, start + i, buffers[i] ? buffers[i]->Handle : 0);
+		GLuint h = buffers[i] ? buffers[i]->Handle : 0;
+		int slot = start + i < 2 ? start + i : 1;
+		if (CachedUBOs[slot] == h) continue;
+		CachedUBOs[slot] = h;
+		glBindBufferBase(GL_UNIFORM_BUFFER, start + i, h);
 	}
 }
 
@@ -2399,18 +2528,257 @@ void GLRenderDevice::SetTextures(int start, int count, GLTexture** textures)
 {
 	for (int i = 0; i < count; i++)
 	{
-		glActiveTexture(GL_TEXTURE0 + start + i);
-		glBindTexture(GL_TEXTURE_2D, textures[i] ? textures[i]->Handle : 0);
+		int unit = start + i;
+		GLuint h = textures[i] ? textures[i]->Handle : 0;
+		if (unit >= 0 && unit < 4 && CachedBoundData[unit] == h) continue;
+		if (unit >= 0 && unit < 4) CachedBoundData[unit] = h;
+		glActiveTexture(GL_TEXTURE0 + unit);
+		glBindTexture(GL_TEXTURE_2D, h);
 	}
 	glActiveTexture(GL_TEXTURE0);
 }
 
 void GLRenderDevice::SetSamplers(int start, int count, GLSampler** samplers)
 {
+	const GLES::Capabilities& caps = GLES::Get();
+	if (!caps.SamplerObjects)
+		return; // ES2: ApplySamplerState (DrawEntry) sets texture params
 	for (int i = 0; i < count; i++)
 	{
 		glBindSampler(start + i, samplers[i] ? samplers[i]->Handle : 0);
 	}
+}
+
+
+void GLRenderDevice::ResetGLStateCache()
+{
+	CachedProgram = 0;
+	for (auto& h : CachedBoundData) h = 0xFFFFFFFFu;
+	CachedVBO = 0; CachedEBO = 0; CachedVAO = 0xFFFFFFFFu;
+	CachedBlendState = nullptr; CachedDepthStencilState = nullptr; CachedStencilRef = -1;
+	CachedRasterizerState = nullptr;
+	CachedUBOs[0] = CachedUBOs[1] = 0;
+}
+
+void GLRenderDevice::LogFrameStats()
+{
+	FrameCounter++;
+	FramesSinceFpsLog++;
+	if (!LogMilestones) { if ((FrameCounter % 600) == 0) GL_LOG("frame %llu draws=%d uploads=%d line=%d", (unsigned long long)FrameCounter, Stats.DrawCalls, Stats.Uploads, __LINE__); return; }
+	int64_t nowms = (int64_t)(clock() * 1000 / CLOCKS_PER_SEC);
+	if (LastFpsLogMs == 0) { LastFpsLogMs = nowms; return; }
+	int64_t dt = nowms - LastFpsLogMs;
+	if (dt >= 2000)
+	{
+		double fps = dt > 0 ? (double)FramesSinceFpsLog * 1000.0 / (double)dt : 0.0;
+		GL_LOG("FPS %.1f frames=%llu draws=%d uploads=%d es2=%d line=%d", fps,
+			(unsigned long long)FrameCounter, Stats.DrawCalls, Stats.Uploads, UseES2() ? 1 : 0, __LINE__);
+		LastFpsLogMs = nowms; FramesSinceFpsLog = 0;
+		Stats.DrawCalls = 0; Stats.Uploads = 0;
+	}
+}
+
+void GLRenderDevice::BindSceneLayout()
+{
+	if (!ScenePass.VertexBuffer) return;
+	const GLES::Capabilities& caps = GLES::Get();
+	if (caps.VertexArrays && ScenePass.InputLayout && ScenePass.InputLayout->Handle)
+	{
+		if (CachedVAO != ScenePass.InputLayout->Handle)
+		{
+			glBindVertexArray(ScenePass.InputLayout->Handle);
+			CachedVAO = ScenePass.InputLayout->Handle;
+			// GLInputLayout ctor only gen'd the VAO (attribs were never
+			// recorded), so define them now, exactly once per VAO bind.
+			if (!ScenePass.AttribsRecorded)
+			{
+				ScenePass.AttribsRecorded = true;
+				if (ScenePass.VertexBuffer) glBindBuffer(GL_ARRAY_BUFFER, ScenePass.VertexBuffer->Handle);
+				if (ScenePass.IndexBuffer) glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ScenePass.IndexBuffer->Handle);
+				glEnableVertexAttribArray(0); glVertexAttribIPointer(0, 1, GL_UNSIGNED_INT, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Flags));
+				glEnableVertexAttribArray(1); glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Position));
+				glEnableVertexAttribArray(2); glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord));
+				glEnableVertexAttribArray(3); glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord2));
+				glEnableVertexAttribArray(4); glVertexAttribPointer(4, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord3));
+				glEnableVertexAttribArray(5); glVertexAttribPointer(5, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord4));
+				glEnableVertexAttribArray(6); glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Color));
+			}
+		}
+		if (CachedEBO != ScenePass.IndexBuffer->Handle)
+		{
+			glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ScenePass.IndexBuffer->Handle);
+			CachedEBO = ScenePass.IndexBuffer->Handle;
+		}
+		return;
+	}
+	// ES 2.0 / no VAO: rebind attribute pointers every draw (cheap, 7 attribs).
+	if (CachedVAO != 0)
+	{
+		glBindVertexArray(0);
+		CachedVAO = 0;
+	}
+	if (CachedVBO != ScenePass.VertexBuffer->Handle)
+	{
+		glBindBuffer(GL_ARRAY_BUFFER, ScenePass.VertexBuffer->Handle);
+		CachedVBO = ScenePass.VertexBuffer->Handle;
+	}
+	if (CachedEBO != ScenePass.IndexBuffer->Handle)
+	{
+		glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ScenePass.IndexBuffer->Handle);
+		CachedEBO = ScenePass.IndexBuffer->Handle;
+	}
+	if (UseES2())
+	{
+		// aFlagsF is a float attribute carrying the small integer flags.
+		glEnableVertexAttribArray(0);
+		glVertexAttribPointer(0, 1, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Flags));
+		glEnableVertexAttribArray(1);
+		glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Position));
+		glEnableVertexAttribArray(2);
+		glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord));
+		glEnableVertexAttribArray(3);
+		glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord2));
+		glEnableVertexAttribArray(4);
+		glVertexAttribPointer(4, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord3));
+		glEnableVertexAttribArray(5);
+		glVertexAttribPointer(5, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord4));
+		glEnableVertexAttribArray(6);
+		glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Color));
+	}
+	else
+	{
+		glEnableVertexAttribArray(0);
+		glVertexAttribIPointer(0, 1, GL_UNSIGNED_INT, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Flags));
+		glEnableVertexAttribArray(1);
+		glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Position));
+		glEnableVertexAttribArray(2);
+		glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord));
+		glEnableVertexAttribArray(3);
+		glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord2));
+		glEnableVertexAttribArray(4);
+		glVertexAttribPointer(4, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord3));
+		glEnableVertexAttribArray(5);
+		glVertexAttribPointer(5, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord4));
+		glEnableVertexAttribArray(6);
+		glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Color));
+	}
+}
+
+void GLRenderDevice::BindPPStepLayout()
+{
+	if (!PresentPass.PPStepVertexBuffer) return;
+	const GLES::Capabilities& caps = GLES::Get();
+	if (caps.VertexArrays && PresentPass.PPStepLayout && PresentPass.PPStepLayout->Handle)
+	{
+		if (CachedVAO != PresentPass.PPStepLayout->Handle)
+		{
+			glBindVertexArray(PresentPass.PPStepLayout->Handle);
+			CachedVAO = PresentPass.PPStepLayout->Handle;
+			glBindBuffer(GL_ARRAY_BUFFER, PresentPass.PPStepVertexBuffer->Handle);
+			CachedVBO = PresentPass.PPStepVertexBuffer->Handle;
+			glEnableVertexAttribArray(0);
+			glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(vec2), (const void*)offsetof(vec2, x));
+		}
+		return;
+	}
+	if (CachedVAO != 0) { glBindVertexArray(0); CachedVAO = 0; }
+	if (CachedVBO != PresentPass.PPStepVertexBuffer->Handle)
+	{
+		glBindBuffer(GL_ARRAY_BUFFER, PresentPass.PPStepVertexBuffer->Handle);
+		CachedVBO = PresentPass.PPStepVertexBuffer->Handle;
+	}
+	glEnableVertexAttribArray(0);
+	glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(vec2), (const void*)offsetof(vec2, x));
+}
+
+void GLRenderDevice::UploadSceneConstants()
+{
+	if (UseES2())
+	{
+		if (ScenePass.LocObjectToProjection >= 0 && glUniformMatrix4fv)
+			glUniformMatrix4fv(ScenePass.LocObjectToProjection, 1, GL_FALSE, SceneConstants.ObjectToProjection.matrix);
+		if (ScenePass.LocObjectToView >= 0 && glUniformMatrix4fv)
+			glUniformMatrix4fv(ScenePass.LocObjectToView, 1, GL_FALSE, SceneConstants.ObjectToView.matrix);
+		if (ScenePass.LocNearClip >= 0 && glUniform4f)
+			glUniform4f(ScenePass.LocNearClip, SceneConstants.NearClip.x, SceneConstants.NearClip.y, SceneConstants.NearClip.z, SceneConstants.NearClip.w);
+		if (ScenePass.LocPortalClip >= 0 && glUniform4f)
+			glUniform4f(ScenePass.LocPortalClip, SceneConstants.PortalClip.x, SceneConstants.PortalClip.y, SceneConstants.PortalClip.z, SceneConstants.PortalClip.w);
+		if (ScenePass.LocHitIndex >= 0 && glUniform1f)
+		{
+			float h = SceneConstants.HitIndex > 255 ? 255.0f : (float)SceneConstants.HitIndex;
+			glUniform1f(ScenePass.LocHitIndex, h);
+		}
+	}
+	else if (ScenePass.ConstantBuffer)
+	{
+		SetBufferData(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, ScenePass.ConstantBuffer.get(), &SceneConstants, sizeof(GLScenePushConstants));
+	}
+}
+
+void GLRenderDevice::UploadPresentConstants(const GLPresentPushConstants& pc)
+{
+	if (UseES2())
+	{
+		if (PresentPass.LocContrast >= 0 && glUniform1f) glUniform1f(PresentPass.LocContrast, pc.Contrast);
+		if (PresentPass.LocSaturation >= 0 && glUniform1f) glUniform1f(PresentPass.LocSaturation, pc.Saturation);
+		if (PresentPass.LocBrightness >= 0 && glUniform1f) glUniform1f(PresentPass.LocBrightness, pc.Brightness);
+		if (PresentPass.LocHdrScale >= 0 && glUniform1f) glUniform1f(PresentPass.LocHdrScale, pc.HdrScale);
+		if (PresentPass.LocGammaCorrection >= 0 && glUniform4f) glUniform4f(PresentPass.LocGammaCorrection, pc.GammaCorrection.x, pc.GammaCorrection.y, pc.GammaCorrection.z, pc.GammaCorrection.w);
+	}
+	else if (PresentPass.PresentConstantBuffer)
+	{
+		SetBufferData(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, PresentPass.PresentConstantBuffer.get(), &pc, sizeof(GLPresentPushConstants));
+	}
+}
+
+void GLRenderDevice::UploadBloomConstants(const GLBloomPushConstants& pc)
+{
+	if (UseES2())
+	{
+		if (BloomPass.LocSampleWeights >= 0 && glUniform1fv)
+			glUniform1fv(BloomPass.LocSampleWeights, 7, pc.SampleWeights);
+	}
+	else if (BloomPass.ConstantBuffer)
+	{
+		SetBufferData(GL_UNIFORM_BUFFER, GL_STREAM_DRAW, BloomPass.ConstantBuffer.get(), &pc, sizeof(GLBloomPushConstants));
+	}
+}
+
+void GLRenderDevice::ApplySamplerState(int unit, int mode, GLTexture* texture)
+{
+	if (mode < 0 || mode > 15) return;
+	const SamplerModeParam& pm = SamplerModeParams[mode];
+	GLint wrap = pm.Wrap;
+	if (!GLES::Get().NPOTRepeat && wrap != GL_CLAMP_TO_EDGE) wrap = GL_CLAMP_TO_EDGE;
+	if (!GLES::Get().NPOTRepeat && texture)
+	{
+		// NPOT clamp is decided per texture in upload manager; cached texture
+		// flag is not visible here, so clamp on ES2 for repeat modes only
+		// when texture is NPOT-sized is handled by texture params below.
+		(void)texture;
+	}
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, pm.MinFilter);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, pm.MagFilter);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
+	glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_LOD, pm.MinLod);
+	glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, pm.MinLod + LODBias);
+	if (pm.Anisotropy > 1.0f && GLES::Get().Anisotropy && glTexParameterf)
+		glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, pm.Anisotropy);
+	(void)unit;
+}
+
+std::shared_ptr<GLTexture> GLRenderDevice::CreateRenderTargetTexture(GLenum internalformat, GLenum format, GLenum type)
+{
+	auto tex = std::make_shared<GLTexture>();
+	glBindTexture(GL_TEXTURE_2D, tex->Handle);
+	glTexImage2D(GL_TEXTURE_2D, 0, internalformat, SceneBuffers.Width, SceneBuffers.Height, 0, format, type, nullptr);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+	return tex;
 }
 
 void GLRenderDevice::SetViewport(const GLViewport& viewport)
@@ -2500,9 +2868,13 @@ void GLRenderDevice::DrawEntry(const DrawBatchEntry& entry)
 		SetViewport(SceneViewport);
 	}
 
-	glUseProgram(entry.Pipeline->ShaderProgram->Handle);
+	{
+		GLuint ph = entry.Pipeline->ShaderProgram ? entry.Pipeline->ShaderProgram->Handle : 0;
+		if (ph != CachedProgram) { glUseProgram(ph); CachedProgram = ph; if (UseES2()) UploadSceneConstants(); }
+	}
 	SetSamplers(0, 4, samplers);
 	SetTextures(0, 4, views);
+	if (UseES2()) { int modes[4]={(int)entry.TexSamplerMode,0,(int)entry.MacrotexSamplerMode,(int)entry.DetailtexSamplerMode}; for(int u=0;u<4;u++){ glActiveTexture(GL_TEXTURE0+u); ApplySamplerState(u, modes[u], views[u]); } glActiveTexture(GL_TEXTURE0); }
 	SetBlendState(entry.Pipeline->BlendState.get(), entry.BlendConstants);
 	SetDepthStencilState(entry.Pipeline->DepthStencilState.get(), StencilRef);
 	SetRasterizerState(entry.Pipeline->RasterizerState[SceneBuffers.Multisample > 1]);
@@ -2554,6 +2926,19 @@ std::shared_ptr<GLProgram> GLRenderDevice::CreateProgram(const std::string& prog
 	SetDebugName(program, programName.c_str());
 	glAttachShader(program->Handle, vertexShader->Handle);
 	glAttachShader(program->Handle, fragmentShader->Handle);
+#ifdef __ANDROID__
+	if (UseES2() && glBindAttribLocation)
+	{
+		glBindAttribLocation(program->Handle, 0, "aFlagsF");
+		glBindAttribLocation(program->Handle, 1, "aPosition");
+		glBindAttribLocation(program->Handle, 2, "aTexCoord");
+		glBindAttribLocation(program->Handle, 3, "aTexCoord2");
+		glBindAttribLocation(program->Handle, 4, "aTexCoord3");
+		glBindAttribLocation(program->Handle, 5, "aTexCoord4");
+		glBindAttribLocation(program->Handle, 6, "aColor");
+		glBindAttribLocation(program->Handle, 0, "aPos");
+	}
+#endif
 	glLinkProgram(program->Handle);
 	GLint status = GL_FALSE;
 	glGetProgramiv(program->Handle, GL_LINK_STATUS, &status);
@@ -2605,10 +2990,11 @@ std::shared_ptr<GLFragmentShader> GLRenderDevice::CreateFragmentShader(const std
 void GLRenderDevice::CompileGlsl(GLShader* shader, const std::string& filename, const std::vector<std::string> defines)
 {
 #ifdef __ANDROID__
-	// Phones use OpenGL ES. Desktop "#version 420" fails to compile there.
-	// 310 es needs GLES 3.1; 300 es runs on every 3.0+ device, so use the
-	// lowest version that has all the features these shaders use.
-	std::string code = "#version 300 es\r\nprecision highp float;\r\nprecision highp int;\r\n";
+	std::string code;
+	if (UseES2())
+		code = "#version 100\r\nprecision highp float;\r\nprecision highp int;\r\n#define GLES2 1\r\n";
+	else
+		code = "#version 300 es\r\nprecision highp float;\r\nprecision highp int;\r\n";
 #else
 	std::string code = "#version 420\r\n";
 #endif

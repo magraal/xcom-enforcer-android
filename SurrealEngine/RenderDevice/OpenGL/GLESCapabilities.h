@@ -21,6 +21,15 @@ namespace GLES
 		bool PackedDepthStencil = false;  // GLES 3.0 or OES_packed_depth_stencil
 		bool BGRAUpload = false;          // GLES 3.0 or EXT_texture_format_BGRA8888
 		bool S3TC = false;                // EXT_texture_compression_s3tc
+		bool VertexArrays = false;        // GLES 3.0 or OES_vertex_array_object
+		bool SamplerObjects = false;      // GLES 3.0 core
+		bool MultipleRenderTargets = false; // GLES 3.0 core (glDrawBuffers)
+		bool UniformBuffers = false;      // GLES 3.0 core (UBOs do not exist in ES 2.0)
+		bool NPOTRepeat = false;          // GLES 3.0 core or OES_texture_npot
+		bool MirroredRepeat = false;      // GLES 3.0 core or OES_texture_mirrored_repeat
+		bool Anisotropy = false;          // EXT_texture_filter_anisotropic
+		float MaxAnisotropy = 1.0f;
+		int MaxTextureUnits = 8;
 		std::string Version;
 		std::string Renderer;
 	};
@@ -32,9 +41,25 @@ namespace GLES
 		return caps;
 	}
 
+	inline bool IsPow2(int v) { return v > 0 && (v & (v - 1)) == 0; }
+
 	inline bool HasExtension(const char* name)
 	{
-		const char* ext = (const char*)glGetString(GL_EXTENSIONS);
+		// GLES 3.x deprecates glGetString(GL_EXTENSIONS) (NULL on strict
+		// drivers). Query the indexed list there when available.
+		const Capabilities& caps0 = Get();
+		if (caps0.Major >= 3 && glGetStringi && glGetIntegerv)
+		{
+			GLint count = 0;
+			glGetIntegerv(0x8D33 /* GL_NUM_EXTENSIONS */, &count);
+			for (GLint i = 0; i < count; i++)
+			{
+				const char* e = (const char*)glGetStringi(GL_EXTENSIONS, (GLuint)i);
+				if (e && strcmp(e, name) == 0) return true;
+			}
+			return false;
+		}
+		const char* ext = glGetString ? (const char*)glGetString(GL_EXTENSIONS) : nullptr;
 		if (!ext) return false;
 
 		size_t len = strlen(name);
@@ -68,10 +93,18 @@ namespace GLES
 		caps.PackedDepthStencil = true;
 		caps.BGRAUpload = true;
 		caps.S3TC = true;
+		caps.VertexArrays = true;
+		caps.SamplerObjects = true;
+		caps.MultipleRenderTargets = true;
+		caps.UniformBuffers = true;
+		caps.NPOTRepeat = true;
+		caps.MirroredRepeat = true;
+		caps.Anisotropy = true;
+		caps.MaxAnisotropy = 16.0f;
 		return;
 #else
-		const char* version = (const char*)glGetString(GL_VERSION);
-		const char* renderer = (const char*)glGetString(GL_RENDERER);
+		const char* version = glGetString ? (const char*)glGetString(GL_VERSION) : nullptr;
+		const char* renderer = glGetString ? (const char*)glGetString(GL_RENDERER) : nullptr;
 		caps.Version = version ? version : "";
 		caps.Renderer = renderer ? renderer : "";
 
@@ -83,7 +116,13 @@ namespace GLES
 			caps.Major = 2; // Unknown API: assume the oldest OpenGL ES.
 
 		GLint maxTextureSize = 0;
-		glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
+		if (glGetIntegerv)
+		{
+			glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTextureSize);
+			GLint units = 0;
+			glGetIntegerv(0x8872 /* GL_MAX_TEXTURE_IMAGE_UNITS */, &units);
+			if (units > 0) caps.MaxTextureUnits = units;
+		}
 		caps.MaxTextureSize = maxTextureSize > 0 ? maxTextureSize : 2048;
 
 		bool es3 = caps.Major >= 3;
@@ -95,10 +134,24 @@ namespace GLES
 		}
 
 		bool es31 = es3 && (caps.Major > 3 || caps.Minor >= 1);
-		caps.MultisampleTextures = es31 && caps.MaxSamples >= 2;
+		caps.MultisampleTextures = es31 && caps.MaxSamples >= 2 && glTexImage2DMultisample != nullptr;
 		caps.PackedDepthStencil = es3 || HasExtension("OES_packed_depth_stencil");
 		caps.BGRAUpload = es3 || HasExtension("EXT_texture_format_BGRA8888");
 		caps.S3TC = HasExtension("EXT_texture_compression_s3tc");
+		caps.VertexArrays = (es3 || HasExtension("OES_vertex_array_object")) && glGenVertexArrays != nullptr;
+		caps.SamplerObjects = es3 && glGenSamplers != nullptr;
+		caps.MultipleRenderTargets = es3 && glDrawBuffers != nullptr;
+		caps.UniformBuffers = es3;
+		caps.NPOTRepeat = es3 || HasExtension("OES_texture_npot");
+		caps.MirroredRepeat = es3 || HasExtension("OES_texture_mirrored_repeat");
+		caps.Anisotropy = HasExtension("EXT_texture_filter_anisotropic");
+		if (caps.Anisotropy && glGetFloatv)
+		{
+			GLfloat m = 1.0f;
+			glGetFloatv(0x84FF /* GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT */, &m);
+			caps.MaxAnisotropy = m > 0 ? m : 1.0f;
+		}
+		if (caps.Major < 2) caps.Major = 2;
 #endif
 	}
 }

@@ -117,6 +117,22 @@ private:
 	int BytesPerBlock;
 };
 
+// CPU decode of DXT1/3/5 (BC1/BC2/BC3) blocks to GL_RGBA. Phones without
+// S3TC reject compressed uploads, so every phone decodes on the CPU once.
+class GLTextureUploader_BC : public GLTextureUploader
+{
+public:
+	GLTextureUploader_BC(int blockBytesValue, bool interpAlphaValue)
+		: GLTextureUploader(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE), BlockBytes(blockBytesValue), InterpAlpha(interpAlphaValue) { }
+
+	int GetUploadSize(int x, int y, int w, int h) override;
+	void UploadRect(void* dst, UnrealMipmap* mip, int x, int y, int w, int h, TextureColor* palette, bool masked) override;
+
+private:
+	int BlockBytes = 8;
+	bool InterpAlpha = false; // true for BC3, false for BC2 explicit alpha
+};
+
 class GLTextureUploader_2DBlock : public GLTextureUploader
 {
 public:

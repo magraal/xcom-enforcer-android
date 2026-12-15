@@ -5,6 +5,10 @@
 #include <SDL2/SDL_vulkan.h>
 #include <SDL2/SDL_syswm.h>
 #ifdef __ANDROID__
+#include <android/log.h>
+#include <android/native_window.h>
+#endif
+#ifdef __ANDROID__
 #include <android/native_window.h>
 #endif
 
@@ -722,40 +726,76 @@ void SDL2DisplayWindow::OnTimerEvent(const SDL_UserEvent& event)
 void SDL2DisplayWindow::CreateGLContext()
 {
 #ifdef __ANDROID__
-	// Android has OpenGL ES, not desktop OpenGL. Try ES 3.0 first. If that
-	// fails (old phones), retry with ES 2.0 so GLRenderDevice still starts.
-	SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
-	SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
-	SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
-	SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
-	SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
-	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+	// Safe universal EGL chain via SDL: RGBA8, stencil 8, double-buffer.
+	// ES 3.0 depth24 -> ES 3.0 depth16 -> ES 2.0 depth16.
+	// ANativeWindow geometry is matched by SDL from the window size; we
+	// validate the native window before context creation and log SDL errors.
+	auto tryCreate = [&](int major, int minor, int depth) -> SDL_GLContext {
+		SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+		SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+		SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+		SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8);
+		SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, depth);
+		SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
+		SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, major);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, minor);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, 0);
+		SDL_GLContext ctx = SDL_GL_CreateContext(Handle.window);
+		__android_log_print(ANDROID_LOG_INFO, "XComEnforcer",
+			"EGL try ES%d.%d depth=%d ctx=%p err=%s line=%d", major, minor, depth, (void*)ctx, SDL_GetError(), __LINE__);
+		return ctx;
+	};
+	if (!Handle.window)
+	{
+		__android_log_print(ANDROID_LOG_ERROR, "XComEnforcer", "CreateGLContext: null SDL window line=%d", __LINE__);
+		m_GLContext = nullptr;
+		return;
+	}
+	SDL_SysWMinfo info;
+	SDL_VERSION(&info.version);
+	if (SDL_GetWindowWMInfo(Handle.window, &info) && info.subsystem == SDL_SYSWM_ANDROID)
+	{
+		__android_log_print(ANDROID_LOG_INFO, "XComEnforcer",
+			"EGL native window=%p line=%d", (void*)info.info.android.window, __LINE__);
+		if (!info.info.android.window)
+		{
+			__android_log_print(ANDROID_LOG_ERROR, "XComEnforcer", "CreateGLContext: null ANativeWindow line=%d", __LINE__);
+			m_GLContext = nullptr;
+			return;
+		}
+		ANativeWindow_setBuffersGeometry(info.info.android.window,
+			SDL_GetWindowSurface(Handle.window) ? SDL_GetWindowSurface(Handle.window)->w : 0,
+			SDL_GetWindowSurface(Handle.window) ? SDL_GetWindowSurface(Handle.window)->h : 0,
+			WINDOW_FORMAT_RGBA_8888);
+	}
+	m_GLContext = tryCreate(3, 0, 24);
+	if (!m_GLContext) m_GLContext = tryCreate(3, 0, 16);
+	if (!m_GLContext) m_GLContext = tryCreate(2, 0, 16);
+	if (!m_GLContext) m_GLContext = tryCreate(2, 0, 0);
 #else
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
 	SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE);
-#endif
-
 	m_GLContext = SDL_GL_CreateContext(Handle.window);
-#ifdef __ANDROID__
-	if (!m_GLContext)
-	{
-		// Retry with a smaller depth buffer. The renderer needs OpenGL ES 3.0,
-		// so an ES 2.0 context would only fail later with black output.
-		SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 16);
-		m_GLContext = SDL_GL_CreateContext(Handle.window);
-	}
 #endif
 }
 
 void SDL2DisplayWindow::MakeGLContextCurrent()
 {
 	if (!m_GLContext)
+	{
+#ifdef __ANDROID__
+		__android_log_print(ANDROID_LOG_ERROR, "XComEnforcer", "MakeGLContextCurrent: no context line=%d", __LINE__);
+#endif
 		return;
-
-	SDL_GL_MakeCurrent(Handle.window, m_GLContext);
+	}
+	int rc = SDL_GL_MakeCurrent(Handle.window, m_GLContext);
+#ifdef __ANDROID__
+	__android_log_print(ANDROID_LOG_INFO, "XComEnforcer", "MakeCurrent rc=%d err=%s line=%d", rc, SDL_GetError(), __LINE__);
+#endif
+	(void)rc;
 }
 
 bool SDL2DisplayWindow::SetGLSwapInterval(int interval)

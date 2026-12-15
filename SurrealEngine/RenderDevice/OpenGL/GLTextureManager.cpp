@@ -2,6 +2,7 @@
 #include "Precomp.h"
 #include "GLTextureManager.h"
 #include "GLRenderDevice.h"
+#include "GLESCapabilities.h"
 #include "GLCachedTexture.h"
 
 GLTextureManager::GLTextureManager(GLRenderDevice* renderer) : renderer(renderer)
@@ -97,8 +98,8 @@ GLCachedTexture* GLTextureManager::CreateNullTexture()
 	uint32_t white = 0xffffffff;
 	NullTexture->Texture = std::make_shared<GLTexture2D>();
 	glBindTexture(GL_TEXTURE_2D, NullTexture->Texture->Handle);
-	// GL_RGBA8 only accepts GL_UNSIGNED_BYTE in OpenGL ES.
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &white);
+	// No sized format on ES 2.0: upload unsized GL_RGBA.
+	glTexImage2D(GL_TEXTURE_2D, 0, GLES::Get().Major >= 3 ? GL_RGBA8 : GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &white);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 	return NullTexture.get();
 }

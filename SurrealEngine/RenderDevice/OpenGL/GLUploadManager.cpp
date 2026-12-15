@@ -2,6 +2,7 @@
 #include "Precomp.h"
 #include "GLUploadManager.h"
 #include "GLRenderDevice.h"
+#include "GLESCapabilities.h"
 #include "GLCachedTexture.h"
 
 GLUploadManager::GLUploadManager(GLRenderDevice* renderer) : renderer(renderer)
@@ -33,7 +34,7 @@ void GLUploadManager::UploadTexture(GLCachedTexture* tex, const TextureInfo& Inf
 		uploader = nullptr;
 	}
 
-	GLint internalFormat = GL_RGBA8;
+	GLint internalFormat = GLES::Get().Major >= 3 ? GL_RGBA8 : GL_RGBA;
 	GLenum format = GL_RGBA;
 	GLenum type = GL_UNSIGNED_BYTE;
 	if (uploader)
@@ -46,12 +47,15 @@ void GLUploadManager::UploadTexture(GLCachedTexture* tex, const TextureInfo& Inf
 		}
 	}
 
+	tex->NonPowerOfTwo = !GLES::IsPow2(width) || !GLES::IsPow2(height);
+
 	// Base texture must use complete 4x4 compression blocks in Direct3D 11 or some drivers crash.
 	// It is unclear if some OpenGL drivers have the same problem or not.
 	// 
 	// We fix this by creating 1 or 2 additional mipmap levels that are empty.
 
-	int minSize = Info.Format == TextureFormat::BC1 || (Info.Format >= TextureFormat::BC2 && Info.Format <= TextureFormat::BC6H) ? 4 : 0;
+	// BC formats are now CPU decoded to RGBA, so no dummy block levels.
+	int minSize = 0;
 
 	if (!tex->Texture)
 	{

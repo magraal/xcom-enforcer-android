@@ -151,12 +151,16 @@ class GLSampler
 public:
 	GLSampler()
 	{
-		glGenSamplers(1, &Handle);
+		// Sampler objects need GLES 3.0; on ES 2.0 Handle stays 0 and
+		// sampler state is set on the bound texture instead.
+		if (glGenSamplers)
+			glGenSamplers(1, &Handle);
 	}
 
 	~GLSampler()
 	{
-		glDeleteSamplers(1, &Handle);
+		if (Handle && glDeleteSamplers)
+			glDeleteSamplers(1, &Handle);
 		Handle = 0;
 	}
 
@@ -172,12 +176,16 @@ class GLInputLayout
 public:
 	GLInputLayout()
 	{
-		glGenVertexArrays(1, &Handle);
+		// VAOs need GLES 3.0 (or OES_vertex_array_object); without one the
+		// renderer rebinds attribute pointers every draw instead.
+		if (glGenVertexArrays)
+			glGenVertexArrays(1, &Handle);
 	}
 
 	~GLInputLayout()
 	{
-		glDeleteVertexArrays(1, &Handle);
+		if (Handle && glDeleteVertexArrays)
+			glDeleteVertexArrays(1, &Handle);
 		Handle = 0;
 	}
 
