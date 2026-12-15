@@ -49,10 +49,31 @@ GLRenderDevice::GLRenderDevice(Widget* InViewport)
 {
 	Viewport = InViewport;
 #ifdef __ANDROID__
-	// One fixed 4:3 game frame for every phone and every rotation. The present
-	// step scales it to the real surface, so the game UI keeps its own layout.
-	if (!Init(960, 720, true))
-		Exception::Throw("Could not init GLRenderDevice");
+	// Use the real landscape surface size (width > height). The scene
+	// buffers, glViewport and the projection aspect all take this size, so
+	// the game fills the whole widescreen display with no pillarbox bars
+	// and no squished 3D view. Fall back to 960x720 only before the
+	// surface reports a size; Lock() adopts the real size every frame.
+	{
+		int w = Viewport->GetSurfacePixelWidth();
+		int h = Viewport->GetSurfacePixelHeight();
+		if (w <= 0 || h <= 0)
+		{
+			w = Viewport->GetNativePixelWidth();
+			h = Viewport->GetNativePixelHeight();
+		}
+		if (w > 0 && h > 0)
+		{
+			if (w < h) { int t = w; w = h; h = t; }
+		}
+		else
+		{
+			w = 960;
+			h = 720;
+		}
+		if (!Init(w, h, true))
+			Exception::Throw("Could not init GLRenderDevice");
+	}
 #else
 	if (!Init(Viewport->GetNativePixelWidth(), Viewport->GetNativePixelHeight(), false))
 		Exception::Throw("Could not init GLRenderDevice");
@@ -1274,10 +1295,24 @@ void GLRenderDevice::Lock(vec4 InFlashScale, vec4 InFlashFog, vec4 ScreenClear, 
 		}
 	}
 #else
-	// Android keeps one fixed game frame (960x720) and the present step
-	// scales it to the real surface. Following the window size here made the
-	// scene buffer change with the display rotation while the game UI stayed
-	// at its own size, which cut the menus and moved the picture.
+	// Android: the scene size follows the real landscape surface. The
+	// Activity is locked to landscape and configChanges stops Android
+	// recreating it, so this only fires at startup and on a real surface
+	// resize (new display, fold, resolution change) - never on rotation.
+	{
+		int sw = Viewport->GetSurfacePixelWidth();
+		int sh = Viewport->GetSurfacePixelHeight();
+		if (sw > 0 && sh > 0)
+		{
+			if (sw < sh) { int t = sw; sw = sh; sh = t; }
+			if (sw != CurrentSizeX || sh != CurrentSizeY)
+			{
+				GL_LOG("Lock adopting surface size %d x %d (was %d x %d) line=%d", sw, sh, CurrentSizeX, CurrentSizeY, __LINE__);
+				if (!SetRes(sw, sh, true))
+					Exception::Throw("Could not resize GLRenderDevice");
+			}
+		}
+	}
 #endif
 
 	nulltex = Textures->GetNullTexture();
@@ -1449,8 +1484,10 @@ void GLRenderDevice::Unlock(bool Blit)
 		glUseProgram(PresentPass.PresentProgram[presentShader]->Handle); CachedProgram = PresentPass.PresentProgram[presentShader]->Handle;
 		if (UseES2()) { if (PresentPass.LocContrast < 0 && glGetUniformLocation) { GLuint pp=PresentPass.PresentProgram[presentShader]->Handle; PresentPass.LocContrast=glGetUniformLocation(pp,"Contrast"); PresentPass.LocSaturation=glGetUniformLocation(pp,"Saturation"); PresentPass.LocBrightness=glGetUniformLocation(pp,"Brightness"); PresentPass.LocHdrScale=glGetUniformLocation(pp,"HdrScale"); PresentPass.LocGammaCorrection=glGetUniformLocation(pp,"GammaCorrection"); } }
 
-		// Scale the game frame to the real surface and center it. The frame keeps
-		// its own aspect, so nothing is cropped on a widescreen phone.
+		// On Android the scene buffers already match the real landscape
+		// surface, so this present viewport covers the full screen. The
+		// scale/center maths below stays as a safety net for any surface
+		// that still reports a different size.
 		int surfaceWidth = Viewport->GetSurfacePixelWidth();
 		int surfaceHeight = Viewport->GetSurfacePixelHeight();
 		if (surfaceWidth <= 0) surfaceWidth = CurrentSizeX;

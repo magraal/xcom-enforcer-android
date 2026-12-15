@@ -27,7 +27,12 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.Surface;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.content.pm.ActivityInfo;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -152,6 +157,12 @@ public class MainActivity extends SDLActivity {
         holdGameStart = needsFolderPermission() || !hasGameData(getGameDir(this));
         super.onCreate(savedInstanceState);
         sInstance = this;
+        // Game-engine rotation: lock landscape here too (the manifest also
+        // sets userLandscape), hide the status and navigation bars, and
+        // never let Android recreate the window on rotation. The native
+        // engine owns the projection, viewport and touch mapping.
+        try { setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE); } catch (Throwable ignored) {}
+        hideSystemBars();
         requestHighestRefreshRate();
         startedWithoutFolderAccess = needsFolderPermission();
         requestLegacyStoragePermission();
@@ -233,9 +244,42 @@ public class MainActivity extends SDLActivity {
         }
     }
 
+
+    /** Hides status and navigation bars (immersive full screen). */
+    private void hideSystemBars() {
+        try {
+            View decor = getWindow().getDecorView();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowInsetsControllerCompatHelper.hide(getWindow());
+            } else {
+                int flags = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+                decor.setSystemUiVisibility(flags);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static class WindowInsetsControllerCompatHelper {
+        static void hide(android.view.Window window) {
+            try {
+                window.getInsetsController().hide(
+                        WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                window.getInsetsController().setSystemBarsBehavior(
+                        WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        hideSystemBars();
         requestHighestRefreshRate();
         // The user gave the permission while the start screen was shown.
         // Start the app again on the same folder so the engine can read it.
@@ -526,8 +570,8 @@ public class MainActivity extends SDLActivity {
     public static void injectTap(float x, float y) {
         try {
             android.view.View view = getSdlView();
-            float w = (view != null && view.getWidth() > 0) ? view.getWidth() : 720f;
-            float h = (view != null && view.getHeight() > 0) ? view.getHeight() : 1616f;
+            float w = (view != null && view.getWidth() > 0) ? view.getWidth() : 1616f;
+            float h = (view != null && view.getHeight() > 0) ? view.getHeight() : 720f;
             float nx = x / w;
             float ny = y / h;
             SDLActivity.onNativeTouch(1, 1, MotionEvent.ACTION_DOWN, nx, ny, 1.0f);

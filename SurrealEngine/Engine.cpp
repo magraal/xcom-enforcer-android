@@ -269,7 +269,22 @@ void Engine::Run()
 
 		UpdateAudio();
 
+#ifdef __ANDROID__
+		{
+			int surfaceW = engine->window->GetSurfacePixelWidth();
+			int surfaceH = engine->window->GetSurfacePixelHeight();
+			if (surfaceW > 0 && surfaceH > 0)
+			{
+				if (surfaceW < surfaceH) { int tmp = surfaceW; surfaceW = surfaceH; surfaceH = tmp; }
+				if (viewport->ViewportWidth() != surfaceW || viewport->ViewportHeight() != surfaceH)
+					viewport->SetViewportRect(0, 0, surfaceW, surfaceH);
+			}
+			else
+				viewport->SetViewportRect(0, 0, engine->window->GetPixelWidth(), engine->window->GetPixelHeight());
+		}
+#else
 		viewport->SetViewportRect(0, 0, engine->window->GetPixelWidth(), engine->window->GetPixelHeight());
+#endif
 		render->DrawGame(levelElapsed);
 
 		// Save the game if there is a request for it
@@ -1428,6 +1443,11 @@ std::string Engine::ConsoleCommand(UObject* context, const std::string& commandl
 	}
 	else if (command == "togglefullscreen")
 	{
+#ifdef __ANDROID__
+		// Android always runs full-screen at the real landscape surface
+		// size. Never apply the desktop INI viewport size here.
+		return {};
+#endif
 		bool isFullscreen = window->IsFullscreen();
 
 		// Get the resolution to SWITCH TO
@@ -1626,10 +1646,28 @@ void Engine::OpenWindow()
 		window = GameWindow::Create(this);
 
 #ifdef __ANDROID__
-	// The game data asks for 640x480. Use 960x720 (same 4:3 layout, sharper);
-	// the renderer scales the frame to the real screen.
-	int width = 960;
-	int height = 720;
+	// Full native landscape size (width > height), read from the Android
+	// surface. The viewport rect, the projection aspect and the 2D/HUD
+	// layout all take this size, so the game fills the whole widescreen
+	// display edge to edge. No fixed 640x480 / 800x600 / 960x720 frame.
+	int width = window ? window->GetSurfacePixelWidth() : 0;
+	int height = window ? window->GetSurfacePixelHeight() : 0;
+	if (width <= 0 || height <= 0)
+	{
+		width = window ? window->GetPixelWidth() : 0;
+		height = window ? window->GetPixelHeight() : 0;
+	}
+	if (width > 0 && height > 0 && width < height)
+	{
+		int tmp = width;
+		width = height;
+		height = tmp;
+	}
+	if (width <= 0 || height <= 0)
+	{
+		width = 960;
+		height = 720;
+	}
 	bool fullscreen = true;
 #else
 	int width = client->StartupFullscreen ? client->FullscreenViewportX : client->WindowedViewportX;

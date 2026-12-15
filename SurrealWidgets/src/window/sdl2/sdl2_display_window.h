@@ -105,6 +105,30 @@ public:
 		if (surfaceW <= 0 || surfaceH <= 0 || gameW <= 0 || gameH <= 0)
 			return Point(gameW > 0 ? px : 0, gameH > 0 ? py : 0);
 
+#if defined(__ANDROID__)
+		// The engine now renders at the real landscape surface size, so the
+		// game point is 1:1 with the surface pixel. Only swap portrait
+		// surfaces (pre-rotation) into landscape, the same swap GL does.
+		{
+			double sw = surfaceW;
+			double sh = surfaceH;
+			double x = px;
+			double y = py;
+			if (sw < sh)
+			{
+				double t = sw;
+				sw = sh;
+				sh = t;
+				double tx = x;
+				x = y;
+				y = tx;
+			}
+			x = std::max(0.0, std::min(sw, x));
+			y = std::max(0.0, std::min(sh, y));
+			return Point(x, y);
+		}
+#endif
+
 		double scale = std::min(surfaceW / gameW, surfaceH / gameH);
 		if (scale <= 0) return Point(0, 0);
 		int presentW = std::max(1, (int)std::round(gameW * scale));
