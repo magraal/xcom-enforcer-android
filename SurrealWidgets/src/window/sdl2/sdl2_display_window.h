@@ -1,5 +1,7 @@
 #pragma once
 
+#include <algorithm>
+#include <cmath>
 #include <unordered_map>
 #include <surrealwidgets/window/window.h>
 #include <surrealwidgets/window/sdlnativehandle.h>
@@ -86,16 +88,58 @@ public:
 	static InputKey GameControllerButtonToInputKey(SDL_GameControllerButton button);
 	static SDL_Scancode InputKeyToScancode(InputKey inputkey);
 
+	// On Android the game image is letterboxed inside the real surface
+	// (see GLRenderDevice::Unlock). A touch anywhere on the screen must be
+	// shifted/scaled by that same present rect, otherwise a tap on the
+	// visible start arrow lands on DELETE in game coordinates.
+	Point SurfaceToGamePoint(double px, double py) const
+	{
+		int surfaceW = GetSurfacePixelWidth();
+		int surfaceH = GetSurfacePixelHeight();
+		int winW = 0, winH = 0;
+		SDL_GetWindowSize(Handle.window, &winW, &winH);
+		double uiscale = GetDpiScale();
+		if (uiscale <= 0) uiscale = 1.0;
+		double gameW = winW / uiscale;
+		double gameH = winH / uiscale;
+		if (surfaceW <= 0 || surfaceH <= 0 || gameW <= 0 || gameH <= 0)
+			return Point(gameW > 0 ? px : 0, gameH > 0 ? py : 0);
+
+		double scale = std::min(surfaceW / gameW, surfaceH / gameH);
+		if (scale <= 0) return Point(0, 0);
+		int presentW = std::max(1, (int)std::round(gameW * scale));
+		int presentH = std::max(1, (int)std::round(gameH * scale));
+		int presentX = (surfaceW - presentW) / 2;
+		int presentY = (surfaceH - presentH) / 2;
+
+		double gx = (px - presentX) / scale;
+		double gy = (py - presentY) / scale;
+		gx = std::max(0.0, std::min(gameW, gx));
+		gy = std::max(0.0, std::min(gameH, gy));
+		return Point(gx, gy);
+	}
+
 	template<typename T>
 	Point GetMousePos(const T& event)
 	{
 		double uiscale = GetDpiScale();
+#if defined(__ANDROID__)
+		// Mouse-style events on Android still arrive in surface pixels.
+		return SurfaceToGamePoint(event.x, event.y);
+#else
 		return Point(event.x / uiscale, event.y / uiscale);
+#endif
 	}
 
 	Point GetFingerPos(const SDL_TouchFingerEvent& event)
 	{
 		// SDL finger x/y are 0..1 of the window. Mouse x/y are pixels.
+#if defined(__ANDROID__)
+		int surfaceW = GetSurfacePixelWidth();
+		int surfaceH = GetSurfacePixelHeight();
+		if (surfaceW > 0 && surfaceH > 0)
+			return SurfaceToGamePoint(event.x * surfaceW, event.y * surfaceH);
+#endif
 		int w = 0, h = 0;
 		SDL_GetWindowSize(Handle.window, &w, &h);
 		double uiscale = GetDpiScale();
