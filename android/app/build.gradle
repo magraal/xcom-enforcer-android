@@ -49,9 +49,9 @@ android {
         versionCode 1
         versionName '0.1'
 
-        // 64-bit and 32-bit: arm64 + x86_64 for phones/emulator, armeabi-v7a + x86 for older 32-bit devices.
+        // One universal APK: both ARM ABIs together, no ABI split.
         ndk {
-            abiFilters 'arm64-v8a', 'armeabi-v7a', 'x86_64', 'x86'
+            abiFilters 'armeabi-v7a', 'arm64-v8a'
         }
 
         externalNativeBuild {
@@ -59,7 +59,9 @@ android {
                 arguments '-DANDROID_STL=c++_static',
                     '-DCMAKE_BUILD_TYPE=Release',
                     '-DCMAKE_CXX_FLAGS=-O3 -DNDEBUG -ffast-math',
-                    '-DCMAKE_C_FLAGS=-O3 -DNDEBUG -ffast-math'
+                    '-DCMAKE_C_FLAGS=-O3 -DNDEBUG -ffast-math',
+                    '-DCMAKE_EXE_LINKER_FLAGS=-s',
+                    '-DCMAKE_SHARED_LINKER_FLAGS=-s'
             }
         }
     }
@@ -68,6 +70,12 @@ android {
         cmake {
             path 'src/main/cpp/CMakeLists.txt'
             version '3.22.1'
+        }
+    }
+
+    splits {
+        abi {
+            enable false
         }
     }
 
