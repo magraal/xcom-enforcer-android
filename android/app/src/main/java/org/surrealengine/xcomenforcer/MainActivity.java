@@ -254,6 +254,9 @@ public class MainActivity extends SDLActivity {
             getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             View decor = getWindow().getDecorView();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                // Android 15+ draws edge to edge by default, so let the game
+                // fill the screen behind the bars, then hide the bars.
+                getWindow().setDecorFitsSystemWindows(false);
                 WindowInsetsControllerCompatHelper.hide(getWindow());
             } else {
                 int flags = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
@@ -277,6 +280,17 @@ public class MainActivity extends SDLActivity {
                         WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
             } catch (Throwable ignored) {
             }
+        }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Android shows the bars again when the window loses and gets focus
+        // (dialogs, permission prompts). Hide them every time focus returns.
+        if (hasFocus) {
+            hideSystemBars();
+            getWindow().getDecorView().postDelayed(this::hideSystemBars, 300);
         }
     }
 
