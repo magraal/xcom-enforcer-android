@@ -351,15 +351,18 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	{
 		glBindTexture(GL_TEXTURE_2D, SceneBuffers.DepthBuffer->Handle);
 		SetDebugName(SceneBuffers.DepthBuffer, "SceneBuffers.DepthBuffer");
-		if (GLES::Get().PackedDepthStencil && !UseES2())
+		if (GLES::Get().PackedDepthStencil)
 		{
+			// 24-bit depth + 8-bit stencil. The OES token values on ES 2.0
+			// equal the core GLES 3.0 values. 24-bit depth removes the
+			// z-fighting that 16-bit depth shows on large maps, and the
+			// stencil store keeps portals correct on ES 2.0 phones.
 			glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, SceneBuffers.Width, SceneBuffers.Height, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr);
 		}
 		else
 		{
-			// ES 2.0 / no packed depth-stencil: depth-only attachment.
-			// Stencil tests then have no store; UE1 stencil polys still draw
-			// (depth functions stay honoured) instead of failing FBO setup.
+			// No packed depth-stencil: depth-only attachment. Stencil tests
+			// then have no store, but the depth test still works.
 			glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT16, SceneBuffers.Width, SceneBuffers.Height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
 		}
 		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
@@ -382,13 +385,36 @@ void GLRenderDevice::ResizeSceneBuffers(int width, int height, int multisample)
 	glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, SceneBuffers.ColorBuffer->Handle, 0);
 	if (!UseES2() && GLES::Get().MultipleRenderTargets)
 		glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, SceneBuffers.HitBuffer->Handle, 0);
-	if (GLES::Get().PackedDepthStencil && !UseES2())
+	if (GLES::Get().PackedDepthStencil)
 		glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, SceneBuffers.DepthBuffer->Handle, 0);
 	else
 		glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, SceneBuffers.DepthBuffer->Handle, 0);
 	(void)glGetError();
 	{
 		GLenum fbo = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+#ifdef __ANDROID__
+		if (fbo != GL_FRAMEBUFFER_COMPLETE && GLES::Get().PackedDepthStencil)
+		{
+			// Some ES 2.0 drivers advertise packed depth-stencil but reject
+			// the FBO. Retry with a plain 16-bit depth texture.
+			GL_LOG("Scene FBO incomplete with packed depth (0x%x), retrying depth16 line=%d", (unsigned)fbo, __LINE__);
+			glBindTexture(GL_TEXTURE_2D, SceneBuffers.DepthBuffer->Handle);
+			glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT16, SceneBuffers.Width, SceneBuffers.Height, 0, GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, nullptr);
+			glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, 0, 0);
+			glFramebufferTexture(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, SceneBuffers.DepthBuffer->Handle, 0);
+			fbo = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+			(void)glGetError();
+		}
+		if (fbo != GL_FRAMEBUFFER_COMPLETE && !UseES2() && GLES::Get().MultipleRenderTargets)
+		{
+			// Some drivers reject the second (hit) colour attachment. Drop it so
+			// the colour + depth map still renders; hit picking is lost only.
+			GL_LOG("Scene FBO incomplete with MRT (0x%x), dropping hit attachment line=%d", (unsigned)fbo, __LINE__);
+			glFramebufferTexture(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, 0, 0);
+			fbo = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+			(void)glGetError();
+		}
+#endif
 		GL_LOG("Scene FBO status=0x%x complete=%d es2=%d line=%d", (unsigned)fbo, fbo == GL_FRAMEBUFFER_COMPLETE ? 1 : 0, UseES2()?1:0, __LINE__);
 		if (fbo != GL_FRAMEBUFFER_COMPLETE)
 		{
@@ -718,9 +744,11 @@ void GLRenderDevice::CreateSceneSamplers()
 	{
 		// Cache texture-parameter form for ES 2.0 (no sampler objects).
 		int dummyMipmapCount = (i >> 2) & 3;
-		GLint addressmode = (i & 2) ? GL_MIRROR_CLAMP_TO_EDGE : GL_REPEAT;
-		if ((i & 2) && !caps.MirroredRepeat)
-			addressmode = GL_CLAMP_TO_EDGE;
+		// Clamp mode = GL_CLAMP_TO_EDGE. GL_MIRROR_CLAMP_TO_EDGE is a desktop
+		// token and is invalid on GLES; using it on clamp-bit samplers (font
+		// and UI tiles) left the wrap mode at GL_REPEAT on phones, so glyph
+		// quads could sample the next atlas cell and text looked clipped.
+		GLint addressmode = (i & 2) ? GL_CLAMP_TO_EDGE : GL_REPEAT;
 		if (!(i & 2) && !caps.NPOTRepeat)
 			addressmode = GL_CLAMP_TO_EDGE; // per-texture NPOT clamp still applied later
 		SamplerModeParams[i].MinFilter = (i & 1) ? GL_NEAREST_MIPMAP_NEAREST : GL_LINEAR_MIPMAP_LINEAR;
@@ -2563,14 +2591,18 @@ void GLRenderDevice::SetUniformBuffers(int start, int count, GLBuffer** buffers)
 
 void GLRenderDevice::SetTextures(int start, int count, GLTexture** textures)
 {
+	// Texture uploads and render target setup call glBindTexture directly, so
+	// a unit cache can point at a handle that is no longer bound and then
+	// skip the needed bind. Always bind: four bind calls per draw batch are
+	// cheap and the sampled textures are always correct.
+	glActiveTexture(GL_TEXTURE0 + start);
 	for (int i = 0; i < count; i++)
 	{
 		int unit = start + i;
 		GLuint h = textures[i] ? textures[i]->Handle : 0;
-		if (unit >= 0 && unit < 4 && CachedBoundData[unit] == h) continue;
-		if (unit >= 0 && unit < 4) CachedBoundData[unit] = h;
 		glActiveTexture(GL_TEXTURE0 + unit);
 		glBindTexture(GL_TEXTURE_2D, h);
+		if (unit >= 0 && unit < 4) CachedBoundData[unit] = h;
 	}
 	glActiveTexture(GL_TEXTURE0);
 }
@@ -2632,7 +2664,11 @@ void GLRenderDevice::BindSceneLayout()
 				ScenePass.AttribsRecorded = true;
 				if (ScenePass.VertexBuffer) glBindBuffer(GL_ARRAY_BUFFER, ScenePass.VertexBuffer->Handle);
 				if (ScenePass.IndexBuffer) glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ScenePass.IndexBuffer->Handle);
-				glEnableVertexAttribArray(0); glVertexAttribIPointer(0, 1, GL_UNSIGNED_INT, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Flags));
+				glEnableVertexAttribArray(0);
+				if (UseES2() || !glVertexAttribIPointer)
+					glVertexAttribPointer(0, 1, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Flags));
+				else
+					glVertexAttribIPointer(0, 1, GL_UNSIGNED_INT, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Flags));
 				glEnableVertexAttribArray(1); glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, Position));
 				glEnableVertexAttribArray(2); glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord));
 				glEnableVertexAttribArray(3); glVertexAttribPointer(3, 2, GL_FLOAT, GL_FALSE, sizeof(GLSceneVertex), (const void*)offsetof(GLSceneVertex, TexCoord2));
@@ -2651,7 +2687,8 @@ void GLRenderDevice::BindSceneLayout()
 	// ES 2.0 / no VAO: rebind attribute pointers every draw (cheap, 7 attribs).
 	if (CachedVAO != 0)
 	{
-		glBindVertexArray(0);
+		if (caps.VertexArrays && glBindVertexArray)
+			glBindVertexArray(0);
 		CachedVAO = 0;
 	}
 	if (CachedVBO != ScenePass.VertexBuffer->Handle)
@@ -2718,7 +2755,11 @@ void GLRenderDevice::BindPPStepLayout()
 		}
 		return;
 	}
-	if (CachedVAO != 0) { glBindVertexArray(0); CachedVAO = 0; }
+	if (CachedVAO != 0) {
+		if (caps.VertexArrays && glBindVertexArray)
+			glBindVertexArray(0);
+		CachedVAO = 0;
+	}
 	if (CachedVBO != PresentPass.PPStepVertexBuffer->Handle)
 	{
 		glBindBuffer(GL_ARRAY_BUFFER, PresentPass.PPStepVertexBuffer->Handle);
@@ -2786,6 +2827,7 @@ void GLRenderDevice::ApplySamplerState(int unit, int mode, GLTexture* texture)
 	if (mode < 0 || mode > 15) return;
 	const SamplerModeParam& pm = SamplerModeParams[mode];
 	GLint wrap = pm.Wrap;
+	if (wrap == GL_MIRROR_CLAMP_TO_EDGE) wrap = GL_CLAMP_TO_EDGE;
 	if (!GLES::Get().NPOTRepeat && wrap != GL_CLAMP_TO_EDGE) wrap = GL_CLAMP_TO_EDGE;
 	if (!GLES::Get().NPOTRepeat && texture)
 	{
@@ -2794,12 +2836,24 @@ void GLRenderDevice::ApplySamplerState(int unit, int mode, GLTexture* texture)
 		// when texture is NPOT-sized is handled by texture params below.
 		(void)texture;
 	}
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, pm.MinFilter);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, pm.MagFilter);
+	GLint minFilter = pm.MinFilter;
+	GLint magFilter = pm.MagFilter;
+	// A mipmap min filter on a texture with only one level makes the texture
+	// incomplete on ES 2.0 (it samples black). Pick the base filter instead.
+	int mipLevels = texture ? texture->MipLevels : 1;
+	if (mipLevels <= 1)
+	{
+		minFilter = (magFilter == GL_NEAREST) ? GL_NEAREST : GL_LINEAR;
+	}
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, minFilter);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, magFilter);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
-	glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_LOD, pm.MinLod);
-	glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, pm.MinLod + LODBias);
+	if (!UseES2())
+	{
+		glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MIN_LOD, pm.MinLod);
+		glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_LOD_BIAS, pm.MinLod + LODBias);
+	}
 	if (pm.Anisotropy > 1.0f && GLES::Get().Anisotropy && glTexParameterf)
 		glTexParameterf(GL_TEXTURE_2D, GL_TEXTURE_MAX_ANISOTROPY_EXT, pm.Anisotropy);
 	(void)unit;

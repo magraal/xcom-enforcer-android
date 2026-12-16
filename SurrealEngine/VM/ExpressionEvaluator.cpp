@@ -38,15 +38,33 @@ void ExpressionEvaluator::Expr(LocalVariableExpression* expr)
 
 void ExpressionEvaluator::Expr(InstanceVariableExpression* expr)
 {
+	if (!Context || !expr->Variable)
+	{
+		Result.Value = ExpressionValue::NothingValue();
+		return;
+	}
 	Result.Value = ExpressionValue::Variable(Context->PropertyData.Data, expr->Variable);
 }
 
 void ExpressionEvaluator::Expr(DefaultVariableExpression* expr)
 {
+	if (!expr->Variable || !Context)
+	{
+		Result.Value = ExpressionValue::NothingValue();
+		return;
+	}
 	if (UObject::TryCast<UClass>(Context))
+	{
 		Result.Value = ExpressionValue::Variable(Context->PropertyData.Data, expr->Variable);
-	else
+	}
+	else if (Context->Class && Context->Class->GetDefaultObject<UObject>())
+	{
 		Result.Value = ExpressionValue::Variable(Context->Class->GetDefaultObject<UObject>()->PropertyData.Data, expr->Variable);
+	}
+	else
+	{
+		Result.Value = ExpressionValue::NothingValue();
+	}
 }
 
 void ExpressionEvaluator::Expr(ReturnExpression* expr)
@@ -168,7 +186,10 @@ void ExpressionEvaluator::Expr(DynArrayElementExpression* expr)
 	}
 	else
 	{
-		Frame::ThrowException("Array is not a variable in DynArrayElementExpression");
+		// None.MultiSkins[1] and similar must not stop the script. Log a
+		// warning to Logcat and return None so the caller can go on.
+		LogMessage("Script warning: array access on non-array value in DynArrayElementExpression (" + (Self ? Self->Name.ToString() : std::string("None")) + ")");
+		Result.Value = ExpressionValue::NothingValue();
 	}
 }
 
@@ -267,7 +288,11 @@ void ExpressionEvaluator::Expr(ArrayElementExpression* expr)
 	}
 	else
 	{
-		Frame::ThrowException("Array is not a variable in ArrayElementExpression");
+		// Array access on None or a non-array value (for example
+		// MeshActor.MultiSkins[1] when MeshActor is None) returns None and
+		// logs a warning instead of a fatal script crash.
+		LogMessage("Script warning: array access on non-array value in ArrayElementExpression (" + (Self ? Self->Name.ToString() : std::string("None")) + ")");
+		Result.Value = ExpressionValue::NothingValue();
 	}
 }
 

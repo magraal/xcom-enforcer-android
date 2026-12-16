@@ -47,9 +47,19 @@ void NEnforcerPlayer::CalcEnforcerView(UObject* Self, vec3& CameraLocation, Rota
 
 void NEnforcerPlayer::GetItemUpgradeCost(UObject* Self, int ItemID, int& ReturnValue)
 {
-	// The original engine looks the cost up in its native item table. The
-	// script also carries the prices, so the cheapest safe answer is zero.
-	ReturnValue = 0;
+	// The original engine looks the cost up in its native item table.
+	// Returning 0 made every research upgrade free (DataPoints >= 0 is
+	// always true and the script deducts 0). Use a positive, escalating
+	// cost table so DataPoints must be earned before an upgrade is bought.
+	// Tier 0 is the cheapest; later items cost more.
+	static const int UpgradeCosts[] =
+	{
+		100, 150, 200, 250, 300, 350, 400, 450,
+		500, 600, 700, 800, 900, 1000, 1200, 1500
+	};
+	const int tableSize = (int)(sizeof(UpgradeCosts) / sizeof(UpgradeCosts[0]));
+	int index = ItemID < 0 ? -ItemID : ItemID;
+	ReturnValue = UpgradeCosts[index % tableSize];
 }
 
 void NEnforcerPlayer::GetZone(UObject* Self, const vec3& InVector, UObject*& ReturnValue)

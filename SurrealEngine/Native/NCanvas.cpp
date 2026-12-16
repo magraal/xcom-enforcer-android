@@ -274,7 +274,15 @@ void NCanvas::TextSize(UObject* Self, const std::string& String, float& XL, floa
 	UCanvas* SelfCanvas = UObject::Cast<UCanvas>(Self);
 	UFont*& font = SelfCanvas->Font();
 
-	vec2 size = engine->render->GetTextSize(font, String);
+	if (!font)
+	{
+		XL = 0.0f;
+		YL = 0.0f;
+		return;
+	}
+	// Use the Canvas letter spacing, the same as DrawText, so tally rows
+	// and right-aligned numbers are laid out with the real text width.
+	vec2 size = engine->render->GetTextSize(font, String, SelfCanvas->SpaceX(), SelfCanvas->SpaceY());
 	XL = size.x;
 	YL = size.y;
 }

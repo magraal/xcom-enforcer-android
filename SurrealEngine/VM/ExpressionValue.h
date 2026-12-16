@@ -164,14 +164,27 @@ public:
 
 	ExpressionValue ItemAt(int index)
 	{
-		index = clamp(index, 0, (int)VariableProperty->ArrayDimension - 1);
+		// Null target, an array with no dimensions, or a bad index must not
+		// dereference memory. Return Nothing and let the caller skip the
+		// store/read, like the original Unreal Engine 1 did for None arrays.
+		if (Type == ExpressionValueType::Nothing || !PtrByte || !VariableProperty)
+			return NothingValue();
+		if (VariableProperty->ArrayDimension == 0)
+			return NothingValue();
+		if (index < 0 || index >= (int)VariableProperty->ArrayDimension)
+			index = clamp(index, 0, (int)VariableProperty->ArrayDimension - 1);
 		return ExpressionValue(PtrByte + VariableProperty->ElementPitch() * index, VariableProperty);
 	}
 
 	ExpressionValue DynArrayItemAt(int index)
 	{
-		CheckType(ExpressionValueType::ValueArray);
+		if (Type == ExpressionValueType::Nothing || !Ptr || index < 0)
+			return NothingValue();
+		if (Type != ExpressionValueType::ValueArray)
+			return NothingValue();
 		ScriptArray* v = static_cast<ScriptArray*>(Ptr);
+		if (!v)
+			return NothingValue();
 		if (v->GetSize() <= index)
 			v->Resize(index + 1);
 		return ExpressionValue(v->GetItem(index), v->GetType());
@@ -179,6 +192,10 @@ public:
 
 	ExpressionValue Member(UProperty* field)
 	{
+		// Member access on None (or a null pointer) returns None, not a null
+		// pointer that crashes on the next read or write.
+		if (Type == ExpressionValueType::Nothing || !Ptr || !field)
+			return NothingValue();
 		return ExpressionValue::Variable(Ptr, field);
 	}
 

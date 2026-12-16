@@ -161,7 +161,7 @@ public class MainActivity extends SDLActivity {
         // sets userLandscape), hide the status and navigation bars, and
         // never let Android recreate the window on rotation. The native
         // engine owns the projection, viewport and touch mapping.
-        try { setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE); } catch (Throwable ignored) {}
+        try { setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE); } catch (Throwable ignored) {}
         hideSystemBars();
         requestHighestRefreshRate();
         startedWithoutFolderAccess = needsFolderPermission();
@@ -248,6 +248,10 @@ public class MainActivity extends SDLActivity {
     /** Hides status and navigation bars (immersive full screen). */
     private void hideSystemBars() {
         try {
+            // FLAG_FULLSCREEN hides the status bar on every Android version,
+            // including Android 6. The immersive flags below add the
+            // navigation bar and the sticky behaviour.
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
             View decor = getWindow().getDecorView();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 WindowInsetsControllerCompatHelper.hide(getWindow());
@@ -279,6 +283,9 @@ public class MainActivity extends SDLActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        // Keep the strict landscape lock after every resume, so the system
+        // never rotates or recreates the Activity when auto-rotate is off.
+        try { setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE); } catch (Throwable ignored) {}
         hideSystemBars();
         requestHighestRefreshRate();
         // The user gave the permission while the start screen was shown.

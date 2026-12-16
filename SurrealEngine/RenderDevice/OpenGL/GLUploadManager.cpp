@@ -34,7 +34,8 @@ void GLUploadManager::UploadTexture(GLCachedTexture* tex, const TextureInfo& Inf
 		uploader = nullptr;
 	}
 
-	GLint internalFormat = GLES::Get().Major >= 3 ? GL_RGBA8 : GL_RGBA;
+	bool es2 = GLES::Get().Major < 3;
+	GLint internalFormat = es2 ? GL_RGBA : GL_RGBA8;
 	GLenum format = GL_RGBA;
 	GLenum type = GL_UNSIGNED_BYTE;
 	if (uploader)
@@ -44,6 +45,19 @@ void GLUploadManager::UploadTexture(GLCachedTexture* tex, const TextureInfo& Inf
 		{
 			format = uploader->GetFormat();
 			type = uploader->GetType();
+		}
+	}
+	// OpenGL ES 2.0 requires internalformat == format (unsized). A sized
+	// GL_RGBA8 / GL_RGB8 is rejected on strict ES 2.0 drivers, which left
+	// map textures (P8, CPU decoded BC) blank. Use the matching unsized
+	// format there.
+	if (es2)
+	{
+		if (internalFormat == GL_RGBA8 || internalFormat == GL_RGBA4 || internalFormat == GL_RGB5_A1)
+			internalFormat = GL_RGBA;
+		else if (internalFormat == GL_RGB8 || internalFormat == GL_RGB565)
+		{
+			if (internalFormat == GL_RGB8) internalFormat = GL_RGB;
 		}
 	}
 
@@ -88,7 +102,9 @@ void GLUploadManager::UploadTexture(GLCachedTexture* tex, const TextureInfo& Inf
 			mipwidth = std::max(mipwidth >> 1, 1);
 			mipheight = std::max(mipheight >> 1, 1);
 		}
-		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, std::max(mipcount - 1, 0));
+		if (!es2)
+			glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, std::max(mipcount - 1, 0));
+		tex->Texture->MipLevels = std::max(mipcount, 1);
 	}
 
 	if (uploader)

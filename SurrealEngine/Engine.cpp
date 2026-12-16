@@ -1279,6 +1279,49 @@ std::string Engine::ConsoleCommand(UObject* context, const std::string& commandl
 
 		LogMessage("Couldn't find map " + maparg);
 	}
+	else if ((command == "nextlevel" || command == "skiplevel") && (args.size() == 1 || args.size() == 2))
+	{
+		// Debug helper: skip to the next level of the mission without
+		// finishing the map. "nextlevel" uses the level's own NextURL.
+		// "skiplevel <map>" loads the named map. Travel works through the
+		// normal NextURL path so items and script state follow the game.
+		if (LevelInfo)
+		{
+			std::string next = (args.size() == 2) ? args[1] : LevelInfo->NextURL();
+			if (next.empty())
+			{
+				// No NextURL on this level: pick the map that follows the
+				// current one in the sorted map list.
+				std::string current = fs::path(LevelInfo->URL.Map).stem().string();
+				std::vector<std::string> maps;
+				for (const std::string& map : packages->GetMaps())
+					maps.push_back(map);
+				std::sort(maps.begin(), maps.end());
+				bool useNext = false;
+				for (const auto& map : maps)
+				{
+					std::string mapname = fs::path(map).stem().string();
+					if (useNext) { next = mapname; break; }
+					if (StrTools::equals_ignore_case(mapname, current))
+						useNext = true;
+				}
+				if (next.empty() && !maps.empty())
+					next = fs::path(maps.front()).stem().string();
+			}
+			if (!next.empty())
+			{
+				LogMessage("Skipping to next level: " + next);
+				LevelInfo->NextURL() = next;
+				LevelInfo->bNextItems() = true;
+				LevelInfo->NextSwitchCountdown() = 0.0f;
+			}
+			else
+			{
+				LogMessage("NextLevel: no next map found");
+			}
+		}
+		return {};
+	}
 	else if (command == "switchlevel" && args.size() == 2)
 	{
 		// This works like open/start, but keeps the difficulty level

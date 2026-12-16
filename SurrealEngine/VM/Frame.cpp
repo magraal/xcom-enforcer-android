@@ -951,7 +951,8 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 					}
 					else
 					{
-						Frame::ThrowException("Array is not a variable in DynArrayElementExpression");
+						// None array element access: warn and continue with None.
+						LogMessage("Script warning: array access on non-array value in DynArrayElementExpression");
 						PushValue(ExpressionValue::NothingValue());
 					}
 					PopExpr();
@@ -1111,7 +1112,9 @@ ExpressionEvalResult Frame::RunExpr(Expression* statementExpr, UObject* self, UO
 					}
 					else
 					{
-						Frame::ThrowException("Array is not a variable in ArrayElementExpression");
+						// None array element access (e.g. MeshActor.MultiSkins[1]
+						// with MeshActor None): warn and continue with None.
+						LogMessage("Script warning: array access on non-array value in ArrayElementExpression");
 						PushValue(ExpressionValue::NothingValue());
 					}
 					PopExpr();

@@ -275,7 +275,18 @@ void RenderSubsystem::DrawTextBlockRange(float x, float y, const Array<std::stri
 			FontGlyph glyph = font->GetGlyph(c);
 
 			if (!glyph.Texture)
+			{
+				// Log a missing glyph once per character so a blank UI or tally
+				// screen can be diagnosed from Logcat.
+				static bool missingGlyphLogged[256] = {};
+				unsigned char uc = (unsigned char)c;
+				if (!missingGlyphLogged[uc])
+				{
+					missingGlyphLogged[uc] = true;
+					LogMessage(std::string("Missing font glyph: ") + c + " (code " + std::to_string((int)uc) + ")");
+				}
 				continue;
+			}
 
 			TextureInfo texinfo;
 			texinfo.CacheID = (uint64_t)(ptrdiff_t)glyph.Texture;
@@ -426,6 +437,8 @@ void RenderSubsystem::DrawTextClipped(UFont* font, vec4 color, float orgX, float
 			FontGlyph glyph = font->GetGlyph(c);
 			if (curX + glyph.USize > (int)clipX)
 				break;
+			if (!glyph.Texture)
+				continue;
 
 			TextureInfo texinfo;
 			texinfo.CacheID = (uint64_t)(ptrdiff_t)glyph.Texture;
@@ -459,6 +472,8 @@ void RenderSubsystem::DrawTextClipped(UFont* font, vec4 color, float orgX, float
 			FontGlyph glyph = font->GetGlyph(c);
 			if (curX + glyph.USize > (int)clipX)
 				break;
+			if (!glyph.Texture)
+				continue;
 
 			TextureInfo texinfo;
 			texinfo.CacheID = (uint64_t)(ptrdiff_t)glyph.Texture;
@@ -574,8 +589,53 @@ void RenderSubsystem::DrawTimedemoStats()
 		if (ShowFpsOnly && !ShowRenderStats && !ShowTimedemoStats && !engine->LaunchInfo.IsDeusEx())
 		{
 			// FPS only (Android Enforcer default): one line, top right.
+			// Draw it 1.8x bigger with a black shadow so it stays easy to
+			// read on a phone screen and does not cover the game view.
 			if (Canvas.cachedFps != Canvas.fps) { Canvas.cachedFps = Canvas.fps; Canvas.FpsText = std::to_string(Canvas.fps) + " FPS"; }
-			lines.push_back(Canvas.FpsText);
+			UFont* fpsFont = engine->canvas ? engine->canvas->SmallFont() : nullptr;
+			if (fpsFont)
+			{
+				const float fpsScale = 1.8f;
+				const std::string& text = Canvas.FpsText;
+				float textWidth = 0.0f;
+				float textHeight = 0.0f;
+				for (char c : text)
+				{
+					FontGlyph glyph = fpsFont->GetGlyph(c);
+					if (!glyph.Texture) continue;
+					textWidth += glyph.USize * fpsScale;
+					textHeight = std::max(textHeight, glyph.VSize * fpsScale);
+				}
+				float startX = engine->viewport->ViewportWidth() / (float)Canvas.uiscale - textWidth - 14.0f;
+				float startY = 8.0f;
+				for (int pass = 0; pass < 2; pass++)
+				{
+					// pass 0: black shadow offset (2,2); pass 1: bright white text.
+					const vec4 color = pass == 0 ? vec4(0.0f, 0.0f, 0.0f, 1.0f) : vec4(1.0f, 1.0f, 1.0f, 1.0f);
+					float x = startX + (pass == 0 ? 2.0f : 0.0f);
+					float y = startY + (pass == 0 ? 2.0f : 0.0f);
+					for (char c : text)
+					{
+						FontGlyph glyph = fpsFont->GetGlyph(c);
+						if (!glyph.Texture) continue;
+						TextureInfo texinfo;
+						texinfo.CacheID = (uint64_t)(ptrdiff_t)glyph.Texture;
+						texinfo.Texture = glyph.Texture;
+						texinfo.Format = texinfo.Texture->UsedFormat;
+						texinfo.Mips = glyph.Texture->UsedMipmaps.data();
+						texinfo.NumMips = (int)glyph.Texture->UsedMipmaps.size();
+						texinfo.USize = glyph.Texture->USize();
+						texinfo.VSize = glyph.Texture->VSize();
+						if (glyph.Texture->Palette())
+							texinfo.Palette = (TextureColor*)glyph.Texture->Palette()->Colors.data();
+						float w = glyph.USize * fpsScale;
+						float h = glyph.VSize * fpsScale;
+						Device->DrawTile(texinfo, x * Canvas.uiscale, y * Canvas.uiscale, w * Canvas.uiscale, h * Canvas.uiscale, (float)glyph.StartU, (float)glyph.StartV, (float)glyph.USize, (float)glyph.VSize, 1.0f, color, vec4(0.0f), PF_NoSmooth | PF_Masked);
+						x += w;
+					}
+				}
+			}
+			lines.clear();
 		}
 		else if (ShowRenderStats || ShowTimedemoStats || engine->LaunchInfo.IsDeusEx())
 		{
@@ -641,7 +701,7 @@ void RenderSubsystem::DrawTimedemoStats()
 		UFont* font = engine->canvas ? engine->canvas->SmallFont() : nullptr;
 		if (font)
 		{
-			float curY = 180;
+			float curY = 64;
 			for (const std::string& text : lines)
 			{
 				float curX = engine->viewport->ViewportWidth() / (float)Canvas.uiscale - GetTextSize(font, text).x - 16;

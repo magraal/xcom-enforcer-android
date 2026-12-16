@@ -22,6 +22,9 @@ public:
 	GLTexture& operator=(const GLTexture& other) = delete;
 
 	GLuint Handle = 0;
+	// Number of uploaded mip levels (base level counts as 1). Used on
+	// ES 2.0 to pick a filter that does not need a mipmap chain.
+	int MipLevels = 1;
 	static const int Type = GL_TEXTURE;
 };
 

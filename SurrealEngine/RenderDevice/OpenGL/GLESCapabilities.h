@@ -138,7 +138,11 @@ namespace GLES
 		caps.PackedDepthStencil = es3 || HasExtension("OES_packed_depth_stencil");
 		caps.BGRAUpload = es3 || HasExtension("EXT_texture_format_BGRA8888");
 		caps.S3TC = HasExtension("EXT_texture_compression_s3tc");
-		caps.VertexArrays = (es3 || HasExtension("OES_vertex_array_object")) && glGenVertexArrays != nullptr;
+		// ES 3.0 core VAOs only. The ES 2.0 shader uses a float flag
+		// attribute and plain attribute pointers, so the ES 2.0 path always
+		// rebinds attributes per draw. This also avoids null VAO entry points
+		// on phones that only advertise the OES extension.
+		caps.VertexArrays = es3 && glGenVertexArrays != nullptr;
 		caps.SamplerObjects = es3 && glGenSamplers != nullptr;
 		caps.MultipleRenderTargets = es3 && glDrawBuffers != nullptr;
 		caps.UniformBuffers = es3;
