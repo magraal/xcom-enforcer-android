@@ -586,16 +586,49 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 
 CollisionHit UActor::TryMoveSmooth(const vec3& delta)
 {
+	// Try the requested move first.
 	CollisionHit hit = TryMove(delta);
-	if (hit.Fraction != 1.0f)
+	if (hit.Fraction == 1.0f)
+		return hit;
+
+	// Push-out recovery: if we started overlapping (fraction 0), nudge out
+	// along the blocking normal so the actor is not trapped inside geometry.
+	if (hit.Fraction <= 0.0f && hit.Actor)
 	{
-		// We hit a slope. Try to follow it.
-		vec3 alignedDelta = (delta - hit.Normal * dot(delta, hit.Normal)) * (1.0f - hit.Fraction);
-		if (dot(delta, alignedDelta) >= 0.0f) // Don't end up going backwards
+		vec3 nudge = hit.Normal * 1.0f;
+		CollisionHit nudgeHit = TryMove(nudge);
+		if (nudgeHit.Fraction > 0.0f)
 		{
-			CollisionHit hit2 = TryMove(alignedDelta);
-			return hit2; // XXX: does this break anything?
+			hit = TryMove(delta);
+			if (hit.Fraction == 1.0f)
+				return hit;
 		}
+	}
+
+	// Step up: try a small vertical lift then the horizontal move, so a
+	// grazing rock or door frame does not kill forward velocity.
+	if (hit.Normal.z > -0.5f && hit.Normal.z < 0.5f)
+	{
+		vec3 stepUp(0.0f, 0.0f, (delta.z >= 0.0f ? 1.0f : -1.0f) * 16.0f);
+		CollisionHit upHit = TryMove(stepUp);
+		if (upHit.Fraction > 0.0f)
+		{
+			CollisionHit fwdHit = TryMove(delta);
+			TryMove(-stepUp);
+			if (fwdHit.Fraction > hit.Fraction)
+				hit = fwdHit;
+			if (hit.Fraction == 1.0f)
+				return hit;
+		}
+	}
+
+	// Angled wall sliding: remove the component into the wall and retry.
+	vec3 alignedDelta = (delta - hit.Normal * dot(delta, hit.Normal)) * (1.0f - hit.Fraction);
+	if (dot(delta, alignedDelta) >= 0.0f) // Don't end up going backwards
+	{
+		CollisionHit hit2 = TryMove(alignedDelta);
+		if (hit2.Fraction > hit.Fraction)
+			hit = hit2;
 	}
 
 	return hit;
