@@ -46,7 +46,7 @@ void GameFolderSelection::UpdateList()
 
 std::string GameFolderSelection::MissingSubFolders(const std::string& folder)
 {
-	static const char* names[] = { "System", "Maps", "Textures", "Sounds", "Music" };
+	static const char* names[] = { "System", "Maps", "Textures", "Sounds" };
 	std::string missing;
 	for (const char* name : names)
 	{

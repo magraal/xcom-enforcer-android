@@ -355,8 +355,13 @@ Package* PackageManager::GetPackage(const NameString& name)
 	}
 	else
 	{
-		LogErrorToLogcat("Could not find package " + name.ToString() + ". The package is not in " + gameSystemFolderPath.string());
-		Exception::Throw("Could not find package " + name.ToString() + " (searched " + gameSystemFolderPath.string() + ")");
+		// Some packages are optional and only exist for other games or optional
+		// render/audio drivers. Do not spam the log for those.
+		std::string n = name.ToString();
+		bool optional = (n == "SoftDrv" || n == "Galaxy" || n == "D3DDrv" || n == "EnforcerTrooperSkins");
+		if (!optional)
+			LogErrorToLogcat("Could not find package " + n + ". The package is not in " + gameSystemFolderPath.string());
+		Exception::Throw("Could not find package " + n + " (searched " + gameSystemFolderPath.string() + ")");
 	}
 
 	return package.get();
@@ -1020,9 +1025,11 @@ std::string PackageManager::Localize(NameString packageName, const NameString& s
 				// Check the System path
 				if (fs::exists(gameSystemFolderPath / localizedFileName) && !fs::is_directory(gameSystemFolderPath / localizedFileName))
 					intFile = std::make_shared<IniFile>((gameSystemFolderPath / localizedFileName).string());
-				else
+				else if (fs::exists(gameSystemFolderPath / intFileName) && !fs::is_directory(gameSystemFolderPath / intFileName))
 					// Try the global localization
 					intFile = std::make_shared<IniFile>((gameSystemFolderPath / intFileName).string());
+				else
+					intFile = std::make_shared<IniFile>();
 			}
 		}
 		catch (...)

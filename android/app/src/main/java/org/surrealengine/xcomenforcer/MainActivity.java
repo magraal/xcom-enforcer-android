@@ -79,8 +79,9 @@ public class MainActivity extends SDLActivity {
 
     // Folders the X-COM: Enforcer install must have. The check ignores case,
     // because some copies use "system" or "maps" with small letters.
+    // Music is optional: many installs keep music inside Sounds or omit it.
     private static final String[] REQUIRED_SUBFOLDERS =
-        { "System", "Maps", "Textures", "Sounds", "Music" };
+        { "System", "Maps", "Textures", "Sounds" };
 
     private static final int REQUEST_PICK_FOLDER = 1001;
     private static final int REQUEST_STORAGE_PERMISSION = 1002;
@@ -363,7 +364,7 @@ public class MainActivity extends SDLActivity {
         List<String> missing = missingSubfolders(dir);
         if (!missing.isEmpty())
             return "These sub folders are missing: " + join(missing)
-                + ". Pick the folder that holds System, Maps, Textures, Sounds and Music.";
+                + ". Pick the folder that holds System, Maps, Textures and Sounds.";
 
         return "The game data looks complete.";
     }

@@ -88,7 +88,7 @@ int GameApp::runDirect(Array<std::string> args)
 			if (!missing.empty())
 				message += "Missing sub folders: " + missing + "\n\n";
 			message +=
-				"The folder must hold System, Maps, Textures, Sounds and Music.\n"
+				"The folder must hold System, Maps, Textures and Sounds.\n"
 				"Small and large letters are both fine.\n\n"
 				"Tap SELECT FOLDER in the top left corner and choose the folder.";
 			LogErrorToLogcat(message);

@@ -148,8 +148,9 @@ void UActor::TickWalking(float elapsed)
 	// The classic step up, move and step down algorithm:
 
 	float gravityDirection = zone->ZoneGravity().z > 0.0f ? 1.0f : -1.0f;
-	vec3 stepUpDelta(0.0f, 0.0f, -gravityDirection * pawn->MaxStepHeight());
-	vec3 stepDownDelta(0.0f, 0.0f, gravityDirection * pawn->MaxStepHeight() * stepDownDeltaFactor);
+	float stepHeight = std::max(pawn->MaxStepHeight(), 25.0f);
+	vec3 stepUpDelta(0.0f, 0.0f, -gravityDirection * stepHeight);
+	vec3 stepDownDelta(0.0f, 0.0f, gravityDirection * stepHeight * stepDownDeltaFactor);
 
 	// "Step up and move" as long as we have time left and only hitting surfaces with low enough slope that it could be walked
 	float timeLeft = elapsed;

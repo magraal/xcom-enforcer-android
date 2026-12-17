@@ -12,6 +12,8 @@
 #include "Packages/Engine/Actors/Info/ULevelInfo.h"
 #include "Packages/Engine/Resources/Level/ULevel.h"
 #include "Packages/Engine/Resources/Level/UModel.h"
+#include <sstream>
+#include <chrono>
 
 void UActor::TickPhysics(float elapsed)
 {
@@ -451,6 +453,59 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 		}
 	}
 
+	// Log blocking hits with full details, throttled so the log does not spam
+	// every frame. This is the diagnostic for invisible walls/actors.
+	if (blockingHit.Actor)
+	{
+		static std::chrono::steady_clock::time_point lastLogTime;
+		static UActor* lastBlocker = nullptr;
+		auto now = std::chrono::steady_clock::now();
+		bool shouldLog = (blockingHit.Actor != lastBlocker) ||
+			(std::chrono::duration_cast<std::chrono::milliseconds>(now - lastLogTime).count() > 1000);
+		if (shouldLog)
+		{
+			lastLogTime = now;
+			lastBlocker = blockingHit.Actor;
+			UActor* b = blockingHit.Actor;
+			std::string selfCls = Class ? Class->Name.ToString() : std::string("null");
+			std::string blockerCls = b->Class ? b->Class->Name.ToString() : std::string("null");
+			std::ostringstream ss;
+			ss << "MoveBlock: self=" << selfCls
+			   << " blocker=" << blockerCls << " name=" << b->Name.ToString()
+			   << " bStatic=" << (b->bStatic() ? 1 : 0)
+			   << " bNoDelete=" << (b->bNoDelete() ? 1 : 0)
+			   << " bHidden=" << (b->bHidden() ? 1 : 0)
+			   << " DrawType=" << (int)b->DrawType()
+			   << " bBlockActors=" << (b->bBlockActors() ? 1 : 0)
+			   << " bBlockPlayers=" << (b->bBlockPlayers() ? 1 : 0)
+			   << " bCollideActors=" << (b->bCollideActors() ? 1 : 0)
+			   << " bCollideWorld=" << (b->bCollideWorld() ? 1 : 0)
+			   << " R=" << b->CollisionRadius()
+			   << " H=" << b->CollisionHeight()
+			   << " loc=" << b->Location().x << "," << b->Location().y << "," << b->Location().z
+			   << " frac=" << blockingHit.Fraction;
+			if (b == Level())
+			{
+				if (blockingHit.Node)
+				{
+					ss << " BSPnode=" << blockingHit.Node
+					   << " surf=" << blockingHit.Node->Surf
+					   << " nodeFlags=" << blockingHit.Node->NodeFlags;
+					if (blockingHit.Node->Surf >= 0 && XLevel()->Model)
+					{
+						const BspSurface& surf = XLevel()->Model->Surfaces[blockingHit.Node->Surf];
+						ss << " material=" << (surf.Material ? surf.Material->Name.ToString() : std::string("null"));
+					}
+				}
+			}
+			std::string msg = ss.str();
+			LogMessage(msg);
+#ifdef __ANDROID__
+			__android_log_print(ANDROID_LOG_DEBUG, "XComEnforcer", "%s", msg.c_str());
+#endif
+		}
+	}
+
 	if (dryRun)
 		return blockingHit;
 
@@ -490,6 +545,16 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 				bool stopMovement = CallEvent(this, EventName::EncroachingOn, { ExpressionValue::ObjectValue(actor) }).ToBool();
 				if (stopMovement)
 				{
+					std::string msg = "EncroachingStop: self=" + (Class ? Class->Name.ToString() : std::string("null")) +
+						" actor=" + (actor->Class ? actor->Class->Name.ToString() : std::string("null")) + " name=" + actor->Name.ToString() +
+						" bBlockActors=" + std::to_string(actor->bBlockActors() ? 1 : 0) +
+						" bBlockPlayers=" + std::to_string(actor->bBlockPlayers() ? 1 : 0) +
+						" R=" + std::to_string(actor->CollisionRadius()) +
+						" H=" + std::to_string(actor->CollisionHeight());
+					LogMessage(msg);
+	#ifdef __ANDROID__
+					__android_log_print(ANDROID_LOG_DEBUG, "XComEnforcer", "%s", msg.c_str());
+	#endif
 					XLevel()->Collision.RemoveFromCollision(this);
 					Location() = OldLocation;
 					XLevel()->Collision.AddToCollision(this);
