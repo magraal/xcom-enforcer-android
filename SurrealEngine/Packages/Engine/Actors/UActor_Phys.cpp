@@ -15,6 +15,8 @@
 #include <sstream>
 #include <chrono>
 
+bool GLogCollisionBlocks = false;
+
 void UActor::TickPhysics(float elapsed)
 {
 	for (float timeLeft = elapsed; timeLeft > 0.0f && !bDeleteMe(); timeLeft -= 0.02f)
@@ -455,7 +457,8 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 
 	// Log blocking hits with full details, throttled so the log does not spam
 	// every frame. This is the diagnostic for invisible walls/actors.
-	if (blockingHit.Actor)
+	// Toggle with the "collisionlog 1/0" console command.
+	if (GLogCollisionBlocks && blockingHit.Actor)
 	{
 		static std::chrono::steady_clock::time_point lastLogTime;
 		static UActor* lastBlocker = nullptr;
@@ -545,7 +548,9 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 				bool stopMovement = CallEvent(this, EventName::EncroachingOn, { ExpressionValue::ObjectValue(actor) }).ToBool();
 				if (stopMovement)
 				{
-					std::string msg = "EncroachingStop: self=" + (Class ? Class->Name.ToString() : std::string("null")) +
+					if (GLogCollisionBlocks)
+					{
+						std::string msg = "EncroachingStop: self=" + (Class ? Class->Name.ToString() : std::string("null")) +
 						" actor=" + (actor->Class ? actor->Class->Name.ToString() : std::string("null")) + " name=" + actor->Name.ToString() +
 						" bBlockActors=" + std::to_string(actor->bBlockActors() ? 1 : 0) +
 						" bBlockPlayers=" + std::to_string(actor->bBlockPlayers() ? 1 : 0) +
@@ -555,8 +560,9 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 	#ifdef __ANDROID__
 					__android_log_print(ANDROID_LOG_DEBUG, "XComEnforcer", "%s", msg.c_str());
 	#endif
-					XLevel()->Collision.RemoveFromCollision(this);
-					Location() = OldLocation;
+				}
+				XLevel()->Collision.RemoveFromCollision(this);
+				Location() = OldLocation;
 					XLevel()->Collision.AddToCollision(this);
 
 					CollisionHit hit;

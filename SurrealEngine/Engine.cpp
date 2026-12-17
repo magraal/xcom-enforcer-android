@@ -18,6 +18,7 @@
 #include "Packages/Engine/UConsole.h"
 #include "Packages/Engine/UViewport.h"
 #include "Packages/Engine/UCanvas.h"
+extern bool GLogCollisionBlocks;
 #include "Packages/Engine/Actors/UActor.h"
 #include "Packages/Engine/Actors/Pawn/UPlayerPawn.h"
 #include "Packages/Engine/Actors/Info/ULevelInfo.h"
@@ -1202,6 +1203,10 @@ std::string Engine::ConsoleCommand(UObject* context, const std::string& commandl
 	else if (command == "collisiondebug" && args.size() == 2)
 	{
 		render->ShowCollisionDebug = args[1] == "1";
+	}
+	else if (command == "collisionlog" && args.size() == 2)
+	{
+		GLogCollisionBlocks = args[1] == "1";
 	}
 	else if (command == "dxwindowdebug" && LaunchInfo.IsDeusEx())
 	{
