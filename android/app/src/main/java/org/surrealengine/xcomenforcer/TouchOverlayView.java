@@ -45,6 +45,7 @@ public class TouchOverlayView extends View {
     private float duckCx;
     private float duckCy;
     private float buttonRadius;
+    private float topReserved;
 
     private final Map<Integer, Integer> buttonByPointer = new HashMap<>();
     private boolean firePressed;
@@ -78,6 +79,7 @@ public class TouchOverlayView extends View {
         duckCx = fireCx - buttonRadius * 2.6f;
         duckCy = fireCy;
         textPaint.setTextSize(buttonRadius * 0.55f);
+        topReserved = heightPx * 0.12f;
     }
 
     @Override
@@ -124,6 +126,11 @@ public class TouchOverlayView extends View {
             float x = e.getX(index);
             float y = e.getY(index);
 
+            // Leave the top utility bar tappable.
+            if (y < topReserved) {
+                return false;
+            }
+
             if (inCircle(x, y, fireCx, fireCy, buttonRadius)) {
                 buttonByPointer.put(pointerId, 0);
                 pressFire(true);
@@ -140,7 +147,7 @@ public class TouchOverlayView extends View {
                 return true;
             }
 
-            if (x < widthPx * 0.45f && !joyActive) {
+            if (x < widthPx * 0.45f && y > heightPx * 0.55f && !joyActive) {
                 joyActive = true;
                 joyPointer = pointerId;
                 joyBaseX = x;
@@ -152,6 +159,9 @@ public class TouchOverlayView extends View {
                 return true;
             }
 
+            if (x < widthPx * 0.45f) {
+                return false;
+            }
             aimPointers.add(pointerId);
             sendAim(pointerId, MotionEvent.ACTION_DOWN, x, y);
             invalidate();
