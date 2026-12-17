@@ -2,6 +2,9 @@
 #include "Precomp.h"
 #include "Utils/Logger.h"
 #include "Utils/JsonValue.h"
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 #include "Utils/File.h"
 #include "VM/Frame.h"
 #include <unordered_set>
@@ -47,6 +50,9 @@ void Logger::LogMessage(const std::string& message)
 			Log.push_back(std::move(line));
 			if (printLogDebugger)
 				printLogDebugger(Log.back());
+#ifdef __ANDROID__
+			__android_log_print(ANDROID_LOG_DEBUG, "XComEnforcer", "%s", text.c_str());
+#endif
 		}
 	}
 	else
@@ -59,6 +65,9 @@ void Logger::LogMessage(const std::string& message)
 			Log.push_back(std::move(line));
 			if (printLogDebugger)
 				printLogDebugger(Log.back());
+#ifdef __ANDROID__
+			__android_log_print(ANDROID_LOG_DEBUG, "XComEnforcer", "%s", text.c_str());
+#endif
 		}
 	}
 }

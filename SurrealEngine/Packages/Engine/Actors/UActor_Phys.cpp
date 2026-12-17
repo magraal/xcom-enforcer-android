@@ -1,5 +1,8 @@
 
 #include "Precomp.h"
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 #include "UActor.h"
 #include "VM/ScriptCall.h"
 #include "Engine.h"
@@ -445,6 +448,26 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 				}
 			}
 		}
+	}
+
+	// Debug: log when movement is blocked by an actor or the world.
+	if (blockingHit.Actor)
+	{
+		UActor* blocker = blockingHit.Actor;
+		std::string blockerClass = blocker->Class ? blocker->Class->Name.ToString() : std::string("null");
+		std::string blockerName = blocker->Name.ToString();
+		std::string msg = "MoveBlocked: self=" + Class->Name.ToString() +
+			" blocker=" + blockerClass + " name=" + blockerName +
+			" bBlockActors=" + std::to_string(blocker->bBlockActors() ? 1 : 0) +
+			" bBlockPlayers=" + std::to_string(blocker->bBlockPlayers() ? 1 : 0) +
+			" bCollideWorld=" + std::to_string(blocker->bCollideWorld() ? 1 : 0) +
+			" CollisionRadius=" + std::to_string(blocker->CollisionRadius()) +
+			" CollisionHeight=" + std::to_string(blocker->CollisionHeight()) +
+			" frac=" + std::to_string(blockingHit.Fraction);
+		LogMessage(msg);
+#ifdef __ANDROID__
+		__android_log_print(ANDROID_LOG_DEBUG, "XComEnforcer", "%s", msg.c_str());
+#endif
 	}
 
 	if (dryRun)

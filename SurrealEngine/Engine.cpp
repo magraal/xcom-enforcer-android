@@ -1322,6 +1322,37 @@ std::string Engine::ConsoleCommand(UObject* context, const std::string& commandl
 		}
 		return {};
 	}
+	else if ((command == "spawn" || command == "spawnactor") && args.size() >= 2)
+	{
+		// Dev/test harness: spawn an actor class at the player location.
+		UClass* cls = packages->FindClass(args[1]);
+		if (!cls)
+		{
+			LogMessage("Spawn: class not found: " + args[1]);
+			return {};
+		}
+		UPlayerPawn* player = nullptr;
+		if (Level)
+		{
+			for (UActor* a : Level->Actors)
+			{
+				UPlayerPawn* p = UObject::TryCast<UPlayerPawn>(a);
+				if (p && p->Player()) { player = p; break; }
+			}
+		}
+		vec3 loc = player ? player->Location() : (LevelInfo ? LevelInfo->Location() : vec3(0,0,0));
+		Rotator rot = player ? player->Rotation() : Rotator();
+		if (Level && Level->Actors.size() > 0)
+		{
+			UActor* owner = Level->Actors[0];
+			UActor* spawned = owner->Spawn(cls, std::nullopt, std::nullopt, loc, rot);
+			if (spawned)
+				LogMessage("Spawned: " + cls->Name.ToString() + " at " + std::to_string(loc.x) + "," + std::to_string(loc.y) + "," + std::to_string(loc.z));
+			else
+				LogMessage("Spawn failed: " + cls->Name.ToString());
+		}
+		return {};
+	}
 	else if (command == "switchlevel" && args.size() == 2)
 	{
 		// This works like open/start, but keeps the difficulty level

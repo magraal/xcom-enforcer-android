@@ -108,6 +108,7 @@ UActor* UActor::Spawn(UClass* SpawnClass, std::optional<UActor*> SpawnOwner, std
 		}
 	}
 
+	LogMessage("Spawned actor: " + SpawnClass->Name.ToString() + " at " + std::to_string(location.x) + "," + std::to_string(location.y) + "," + std::to_string(location.z));
 	return actor;
 }
 
