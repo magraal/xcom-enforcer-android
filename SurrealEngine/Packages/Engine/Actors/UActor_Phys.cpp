@@ -1,5 +1,6 @@
 
 #include "Precomp.h"
+#include "Packages/Core/UClass.h"
 #ifdef __ANDROID__
 #include <android/log.h>
 #endif
