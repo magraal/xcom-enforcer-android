@@ -83,6 +83,13 @@ public class TouchOverlayView extends View {
     }
 
     @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        // Never leave a key or touch down when the view goes away.
+        releaseAll();
+    }
+
+    @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
 
