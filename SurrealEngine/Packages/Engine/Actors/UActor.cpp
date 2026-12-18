@@ -9,11 +9,13 @@
 #include "Packages/Engine/Actors/Pawn/UPlayerPawn.h"
 #include "Packages/Engine/Resources/Level/ULevel.h"
 #include "Packages/Engine/Resources/Level/UModel.h"
+#include "Packages/Engine/Resources/Mesh/UMesh.h"
 #include "Packages/Engine/Subsystems/USurrealAudioDevice.h"
 #include "Utils/Logger.h"
 #include "Engine.h"
 #include "VM/ScriptCall.h"
 #include "VM/Frame.h"
+#include <sstream>
 
 UActor* UActor::Spawn(UClass* SpawnClass, std::optional<UActor*> SpawnOwner, std::optional<NameString> SpawnTag, std::optional<vec3> SpawnLocation, std::optional<Rotator> SpawnRotation)
 {
@@ -108,7 +110,20 @@ UActor* UActor::Spawn(UClass* SpawnClass, std::optional<UActor*> SpawnOwner, std
 		}
 	}
 
-	LogMessage("Spawned actor: " + SpawnClass->Name.ToString() + " at " + std::to_string(location.x) + "," + std::to_string(location.y) + "," + std::to_string(location.z));
+	std::ostringstream _spss;
+	_spss << "Spawned actor: " << SpawnClass->Name.ToString()
+	      << " at " << location.x << "," << location.y << "," << location.z
+	      << " bHidden=" << (actor->bHidden() ? 1 : 0)
+	      << " DrawType=" << (int)actor->DrawType()
+	      << " Style=" << (int)actor->Style()
+	      << " Mesh=" << (actor->Mesh() ? actor->Mesh()->Name.ToString() : std::string("null"))
+	      << " DrawScale=" << actor->DrawScale()
+	      << " R=" << actor->CollisionRadius()
+	      << " H=" << actor->CollisionHeight()
+	      << " bCollideActors=" << (actor->bCollideActors() ? 1 : 0)
+	      << " bBlockActors=" << (actor->bBlockActors() ? 1 : 0)
+	      << " bBlockPlayers=" << (actor->bBlockPlayers() ? 1 : 0);
+	LogMessage(_spss.str());
 	return actor;
 }
 
@@ -122,6 +137,12 @@ bool UActor::Destroy()
 		return true;
 
 	bDeleteMe() = true;
+
+	// Clear blocking collision immediately so dead/destroyed actors never
+	// leave an invisible blocker at their death location.
+	bCollideActors() = false;
+	bBlockActors() = false;
+	bBlockPlayers() = false;
 
 	//GotoState({}, {}); // What should happen to function calls after Destroy() has been called? Razor2 calls SetRoll afterwards!
 	SetBase(nullptr, true);

@@ -63,8 +63,14 @@ void VisibleActor::Process(VisibleFrame* frame, UActor* actor)
 	if (!behindView && actor == engine->CameraActor) // Hide CameraActor as if bOwnerNoSee was set for it
 		return;
 
-	if (!frame->Clipper.IsAABBVisible(actor->BspInfo.BoundingBox))
-		return;
+	{
+		vec3 _ext = actor->BspInfo.BoundingBox.extents();
+		if (_ext.x > 0.0f || _ext.y > 0.0f || _ext.z > 0.0f)
+		{
+			if (!frame->Clipper.IsAABBVisible(actor->BspInfo.BoundingBox))
+				return;
+		}
+	}
 
 	EDrawType dt = (EDrawType)actor->DrawType();
 	if (dt == DT_Mesh && actor->Mesh())

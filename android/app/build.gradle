@@ -86,8 +86,8 @@ android {
             externalNativeBuild {
                 cmake {
                     arguments '-DCMAKE_BUILD_TYPE=Release',
-                        '-DCMAKE_CXX_FLAGS=-O3 -DNDEBUG -ffast-math',
-                        '-DCMAKE_C_FLAGS=-O3 -DNDEBUG -ffast-math'
+                        '-DCMAKE_CXX_FLAGS=-O3 -ffast-math',
+                        '-DCMAKE_C_FLAGS=-O3 -ffast-math'
                 }
             }
         }

@@ -14,8 +14,64 @@
 #include "Packages/Engine/Resources/Level/UModel.h"
 #include <sstream>
 #include <chrono>
+#include <algorithm>
+
+// Returns true only when an actor may physically stop movement. Pickups, effects,
+// sprites, dead/hidden actors and anything without collide+block flags never block.
+static bool ActorCanBlock(UActor* blocker, UActor* self, bool useBlockPlayers)
+{
+	if (!blocker || blocker->bDeleteMe() || blocker->bHidden())
+		return false;
+	if (!blocker->bCollideActors())
+		return false;
+	if (!(blocker->bBlockActors() || blocker->bBlockPlayers()))
+		return false;
+	EDrawType dt = (EDrawType)blocker->DrawType();
+	if (dt == DT_Sprite || dt == DT_SpriteAnimOnce || dt == DT_None)
+		return false;
+	std::string cls = blocker->Class ? blocker->Class->Name.ToString() : std::string();
+	std::string lc = cls;
+	std::transform(lc.begin(), lc.end(), lc.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+	static const char* nonBlocking[] = { "pickup", "spark", "blood", "effect", "star", "sprite", "decal", "carcass", "gib", "corpse", "projectile" };
+	for (const char* k : nonBlocking)
+		if (lc.find(k) != std::string::npos)
+			return false;
+	bool blocks;
+	if (useBlockPlayers || UObject::TryCast<UPlayerPawn>(blocker) || UObject::TryCast<UProjectile>(blocker))
+		blocks = blocker->bBlockPlayers() && self->bBlockPlayers();
+	else
+		blocks = blocker->bBlockActors() && self->bBlockActors();
+	return blocks;
+}
 
 bool GLogCollisionBlocks = false;
+
+// Player movement/collision logging is only compiled in debug builds so release
+// builds stay quiet. NPC logging stays controlled by the "collisionlog" command.
+#if defined(NDEBUG)
+#define XCOM_DEBUG_COLLISION_LOG 0
+#else
+#define XCOM_DEBUG_COLLISION_LOG 1
+#endif
+std::string GLastMoveBlockInfo;
+
+// True for the player pawn. Player movement blocks are always logged so an
+// invisible barrier shows up in logcat without a console command.
+static bool IsPlayerActor(UActor* actor)
+{
+	return UObject::TryCast<UPlayerPawn>(actor) != nullptr;
+}
+
+// Floor and ceiling contact is normal walking, not a barrier. Skip those so
+// the movement log only shows walls, actors and real obstacles.
+static bool IsBlockingMoveDelta(const vec3& delta, const vec3& normal)
+{
+	if (delta.z <= 0.001f && normal.z > 0.7f)
+		return false;
+	if (delta.z >= -0.001f && normal.z < -0.7f)
+		return false;
+	return true;
+}
 
 void UActor::TickPhysics(float elapsed)
 {
@@ -433,11 +489,7 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 			{
 				if (hit.Actor != Level())
 				{
-					bool isBlocking;
-					if (useBlockPlayers || UObject::TryCast<UPlayerPawn>(hit.Actor) || UObject::TryCast<UProjectile>(hit.Actor))
-						isBlocking = hit.Actor->bBlockPlayers() && bBlockPlayers();
-					else
-						isBlocking = hit.Actor->bBlockActors() && bBlockActors();
+					bool isBlocking = ActorCanBlock(hit.Actor, this, useBlockPlayers);
 
 					// We never hit ourselves or anything moving along with us
 					if (isBlocking && (isOwnBaseBlocking || !hit.Actor->IsBasedOn(this)) && !IsBasedOn(hit.Actor))
@@ -455,57 +507,193 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 		}
 	}
 
-	// Log blocking hits with full details, throttled so the log does not spam
-	// every frame. This is the diagnostic for invisible walls/actors.
-	// Toggle with the "collisionlog 1/0" console command.
-	if (GLogCollisionBlocks && blockingHit.Actor)
+	// Log movement blocks with full details, throttled so the log does not spam.
+	// Player blocks are always logged; NPC blocks need "collisionlog 1".
+	// Dry runs (ground probes, AI reach tests) never log.
+	bool isPlayer = IsPlayerActor(this);
+	if (blockingHit.Actor && blockingHit.Fraction < 1.0f && !dryRun &&
+		(GLogCollisionBlocks || (XCOM_DEBUG_COLLISION_LOG && isPlayer)) && dot(delta, delta) > 0.25f &&
+		IsBlockingMoveDelta(delta, blockingHit.Normal))
 	{
-		static std::chrono::steady_clock::time_point lastLogTime;
-		static UActor* lastBlocker = nullptr;
+		// Throttle per (self, blocker, node), not just the very last key: a walking
+		// tick can hit the actor and the wall behind it in turns, which made the
+		// old single-entry throttle log both every frame.
+		struct BlockLogKey { UActor* self; UActor* blocker; BspNode* node; std::chrono::steady_clock::time_point time; };
+		static BlockLogKey recent[16] = {};
+		static int recentNext = 0;
 		auto now = std::chrono::steady_clock::now();
-		bool shouldLog = (blockingHit.Actor != lastBlocker) ||
-			(std::chrono::duration_cast<std::chrono::milliseconds>(now - lastLogTime).count() > 1000);
+		bool shouldLog = true;
+		for (auto& e : recent)
+		{
+			if (e.self == this && e.blocker == blockingHit.Actor && e.node == blockingHit.Node)
+			{
+				if (std::chrono::duration_cast<std::chrono::milliseconds>(now - e.time).count() < 750)
+					shouldLog = false;
+				else
+					e.time = now;
+				break;
+			}
+		}
 		if (shouldLog)
 		{
-			lastLogTime = now;
-			lastBlocker = blockingHit.Actor;
+			recent[recentNext] = { this, blockingHit.Actor, blockingHit.Node, now };
+			recentNext = (recentNext + 1) % 16;
+
 			UActor* b = blockingHit.Actor;
 			std::string selfCls = Class ? Class->Name.ToString() : std::string("null");
-			std::string blockerCls = b->Class ? b->Class->Name.ToString() : std::string("null");
+			vec3 from = Location();
+			vec3 to = from + delta;
 			std::ostringstream ss;
 			ss << "MoveBlock: self=" << selfCls
-			   << " blocker=" << blockerCls << " name=" << b->Name.ToString()
-			   << " bStatic=" << (b->bStatic() ? 1 : 0)
-			   << " bNoDelete=" << (b->bNoDelete() ? 1 : 0)
-			   << " bHidden=" << (b->bHidden() ? 1 : 0)
-			   << " DrawType=" << (int)b->DrawType()
-			   << " bBlockActors=" << (b->bBlockActors() ? 1 : 0)
-			   << " bBlockPlayers=" << (b->bBlockPlayers() ? 1 : 0)
-			   << " bCollideActors=" << (b->bCollideActors() ? 1 : 0)
-			   << " bCollideWorld=" << (b->bCollideWorld() ? 1 : 0)
-			   << " R=" << b->CollisionRadius()
-			   << " H=" << b->CollisionHeight()
-			   << " loc=" << b->Location().x << "," << b->Location().y << "," << b->Location().z
-			   << " frac=" << blockingHit.Fraction;
-			if (b == Level())
+			   << " from=(" << from.x << "," << from.y << "," << from.z << ")"
+			   << " to=(" << to.x << "," << to.y << "," << to.z << ")"
+			   << " delta=(" << delta.x << "," << delta.y << "," << delta.z << ")"
+			   << " vel=(" << Velocity().x << "," << Velocity().y << "," << Velocity().z << ")"
+			   << " frac=" << blockingHit.Fraction
+			   << " normal=(" << blockingHit.Normal.x << "," << blockingHit.Normal.y << "," << blockingHit.Normal.z << ")";
+
+			if (blockingHit.Node != nullptr)
 			{
-				if (blockingHit.Node)
+				// World geometry (BSP) or a brush actor (Mover) hit on a collision hull.
+				// The node pointer belongs to the model that was traced (the level
+				// model for static BSP, or the actor's own Brush model for a mover),
+				// so never index the level model with a mover node pointer.
+				UActor* brushOwner = (blockingHit.Actor && blockingHit.Actor->Brush()) ? blockingHit.Actor : nullptr;
+				UModel* model = brushOwner ? brushOwner->Brush() : XLevel()->Model;
+				int nodeIndex = -1;
+				int headIndex = -1;
+				if (model && !model->Nodes.empty() && blockingHit.Node >= model->Nodes.data() && blockingHit.Node < model->Nodes.data() + model->Nodes.size())
 				{
-					ss << " BSPnode=" << blockingHit.Node
-					   << " surf=" << blockingHit.Node->Surf
-					   << " nodeFlags=" << blockingHit.Node->NodeFlags;
-					if (blockingHit.Node->Surf >= 0 && XLevel()->Model)
+					nodeIndex = (int)(blockingHit.Node - model->Nodes.data());
+					if (blockingHit.NodeHead >= model->Nodes.data() && blockingHit.NodeHead < model->Nodes.data() + model->Nodes.size())
+						headIndex = (int)(blockingHit.NodeHead - model->Nodes.data());
+				}
+				else
+				{
+					model = nullptr;
+				}
+				// Find the hull plane that produced the hit normal. This is the
+				// actual blocker for BSP collisions; the leaf node plane logged
+				// below is only the BSP splitter and can point elsewhere.
+				int hullPlaneIndex = -1;
+				const BspNode* hullPlaneNode = nullptr;
+				bool hullPlaneFlipped = false;
+				BBox hullBox = {};
+				bool hasHullBox = false;
+				if (model && blockingHit.Node->CollisionBound >= 0 &&
+				    (size_t)blockingHit.Node->CollisionBound < model->LeafHulls.size())
+				{
+					const int32_t* hull = &model->LeafHulls[blockingHit.Node->CollisionBound];
+					int hullCount = 0;
+					while ((size_t)(blockingHit.Node->CollisionBound + hullCount) < model->LeafHulls.size() && hull[hullCount] >= 0)
+						hullCount++;
+					for (int i = 0; i < hullCount; i++)
 					{
-						const BspSurface& surf = XLevel()->Model->Surfaces[blockingHit.Node->Surf];
-						ss << " material=" << (surf.Material ? surf.Material->Name.ToString() : std::string("null"));
+						bool flipped = !!(hull[i] & 0x40000000);
+						int idx = hull[i] & 0x3fffffff;
+						if ((size_t)idx >= model->Nodes.size())
+							continue;
+						const BspNode* hn = &model->Nodes[idx];
+						dvec3 n((double)hn->PlaneX, (double)hn->PlaneY, (double)hn->PlaneZ);
+						if (flipped)
+							n = -n;
+						dvec3 diff = n - dvec3(blockingHit.Normal);
+						if (dot(diff, diff) < 0.05)
+						{
+							hullPlaneIndex = idx;
+							hullPlaneNode = hn;
+							hullPlaneFlipped = flipped;
+							break;
+						}
+					}
+					if (hullCount > 0 && (size_t)(blockingHit.Node->CollisionBound + hullCount + 7) <= model->LeafHulls.size())
+					{
+						const vec3* bboxStart = (const vec3*)(&hull[hullCount + 1]);
+						hullBox.min = bboxStart[0];
+						hullBox.max = bboxStart[1];
+						hasHullBox = true;
 					}
 				}
+
+				if (brushOwner)
+				{
+					ss << " hit=BrushActor class=" << (brushOwner->Class ? brushOwner->Class->Name.ToString() : std::string("null"))
+					   << " name=" << brushOwner->Name.ToString()
+					   << " bStatic=" << (brushOwner->bStatic() ? 1 : 0)
+					   << " bNoDelete=" << (brushOwner->bNoDelete() ? 1 : 0)
+					   << " bHidden=" << (brushOwner->bHidden() ? 1 : 0)
+					   << " DrawType=" << (int)brushOwner->DrawType()
+					   << " bBlockActors=" << (brushOwner->bBlockActors() ? 1 : 0)
+					   << " bBlockPlayers=" << (brushOwner->bBlockPlayers() ? 1 : 0)
+					   << " bCollideActors=" << (brushOwner->bCollideActors() ? 1 : 0)
+					   << " bCollideWorld=" << (brushOwner->bCollideWorld() ? 1 : 0)
+					   << " Physics=" << (int)brushOwner->Physics()
+					   << " R=" << brushOwner->CollisionRadius()
+					   << " H=" << brushOwner->CollisionHeight()
+					   << " loc=(" << brushOwner->Location().x << "," << brushOwner->Location().y << "," << brushOwner->Location().z << ")"
+					   << " rot=(" << brushOwner->Rotation().Pitch << "," << brushOwner->Rotation().Yaw << "," << brushOwner->Rotation().Roll << ")"
+					   << " prePivot=(" << brushOwner->PrePivot().x << "," << brushOwner->PrePivot().y << "," << brushOwner->PrePivot().z << ")";
+				}
+				else
+				{
+					ss << " hit=BSP";
+				}
+				if (nodeIndex >= 0) ss << " nodeIndex=" << nodeIndex;
+				if (headIndex >= 0) ss << " nodeHead=" << headIndex;
+				if (hullPlaneIndex >= 0)
+				{
+					ss << " hullPlane=" << hullPlaneIndex
+					   << " hullFlip=" << (hullPlaneFlipped ? 1 : 0)
+					   << " hullNormal=(" << (hullPlaneNode ? hullPlaneNode->PlaneX : 0.0f) << ","
+					                      << (hullPlaneNode ? hullPlaneNode->PlaneY : 0.0f) << ","
+					                      << (hullPlaneNode ? hullPlaneNode->PlaneZ : 0.0f) << ")"
+					   << " hullW=" << (hullPlaneNode ? hullPlaneNode->PlaneW : 0.0f);
+				}
+				if (hasHullBox)
+					ss << " hullBox=(" << hullBox.min.x << "," << hullBox.min.y << "," << hullBox.min.z << ")/"
+					   << "(" << hullBox.max.x << "," << hullBox.max.y << "," << hullBox.max.z << ")";
+				ss << " nodeFlags=" << (int)blockingHit.Node->NodeFlags
+				   << " surf=" << blockingHit.Node->Surf
+				   << " plane=(" << blockingHit.Node->PlaneX << "," << blockingHit.Node->PlaneY << "," << blockingHit.Node->PlaneZ << "," << blockingHit.Node->PlaneW << ")";
+				if (model && blockingHit.Node->Surf >= 0 && (size_t)blockingHit.Node->Surf < model->Surfaces.size())
+				{
+					const BspSurface& surf = model->Surfaces[blockingHit.Node->Surf];
+					ss << " polyFlags=" << surf.PolyFlags
+					   << " material=" << (surf.Material ? surf.Material->Name.ToString() : std::string("null"));
+				}
+			}
+			else
+			{
+				// Actor hit.
+				std::string blockerCls = b->Class ? b->Class->Name.ToString() : std::string("null");
+				ss << " hit=Actor class=" << blockerCls << " name=" << b->Name.ToString()
+				   << " bStatic=" << (b->bStatic() ? 1 : 0)
+				   << " bNoDelete=" << (b->bNoDelete() ? 1 : 0)
+				   << " bHidden=" << (b->bHidden() ? 1 : 0)
+				   << " DrawType=" << (int)b->DrawType()
+				   << " bBlockActors=" << (b->bBlockActors() ? 1 : 0)
+				   << " bBlockPlayers=" << (b->bBlockPlayers() ? 1 : 0)
+				   << " bCollideActors=" << (b->bCollideActors() ? 1 : 0)
+				   << " bCollideWorld=" << (b->bCollideWorld() ? 1 : 0)
+				   << " Physics=" << (int)b->Physics()
+				   << " bProjTarget=" << (b->bProjTarget() ? 1 : 0)
+				   << " R=" << b->CollisionRadius()
+				   << " H=" << b->CollisionHeight()
+				   << " loc=(" << b->Location().x << "," << b->Location().y << "," << b->Location().z << ")"
+				   << " extents=(" << b->Collision.Extents.x << "," << b->Collision.Extents.y << "," << b->Collision.Extents.z << ")"
+				   << " bbox=(" << (b->Collision.Location.x - b->Collision.Extents.x) << "," << (b->Collision.Location.y - b->Collision.Extents.y) << "," << (b->Collision.Location.z - b->Collision.Extents.z) << ")"
+				   << "/" << (b->Collision.Location.x + b->Collision.Extents.x) << "," << (b->Collision.Location.y + b->Collision.Extents.y) << "," << (b->Collision.Location.z + b->Collision.Extents.z) << ")"
+				   << " hasBrush=" << (b->Brush() ? 1 : 0);
+			if (b->Brush())
+			{
+				BBox bb = b->Brush()->BoundingBox;
+				ss << " brushBBox=(" << bb.min.x << "," << bb.min.y << "," << bb.min.z << ")/"
+				   << "(" << bb.max.x << "," << bb.max.y << "," << bb.max.z << ")";
+			}
 			}
 			std::string msg = ss.str();
+			GLastMoveBlockInfo = msg;
 			LogMessage(msg);
-#ifdef __ANDROID__
-			__android_log_print(ANDROID_LOG_DEBUG, "XComEnforcer", "%s", msg.c_str());
-#endif
 		}
 	}
 
@@ -537,32 +725,34 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 			if (actor == this || actor->Brush())
 				continue;
 
-			bool isBlocking;
-			if (useBlockPlayers || UObject::TryCast<UPlayerPawn>(actor) || UObject::TryCast<UProjectile>(actor))
-				isBlocking = actor->bBlockPlayers() && bBlockPlayers();
-			else
-				isBlocking = actor->bBlockActors() && bBlockActors();
+			bool isBlocking = ActorCanBlock(actor, this, useBlockPlayers);
 
 			if (isBlocking)
 			{
 				bool stopMovement = CallEvent(this, EventName::EncroachingOn, { ExpressionValue::ObjectValue(actor) }).ToBool();
 				if (stopMovement)
 				{
-					if (GLogCollisionBlocks)
+					if (GLogCollisionBlocks || (XCOM_DEBUG_COLLISION_LOG && isPlayer))
 					{
-						std::string msg = "EncroachingStop: self=" + (Class ? Class->Name.ToString() : std::string("null")) +
-						" actor=" + (actor->Class ? actor->Class->Name.ToString() : std::string("null")) + " name=" + actor->Name.ToString() +
-						" bBlockActors=" + std::to_string(actor->bBlockActors() ? 1 : 0) +
-						" bBlockPlayers=" + std::to_string(actor->bBlockPlayers() ? 1 : 0) +
-						" R=" + std::to_string(actor->CollisionRadius()) +
-						" H=" + std::to_string(actor->CollisionHeight());
-					LogMessage(msg);
-	#ifdef __ANDROID__
-					__android_log_print(ANDROID_LOG_DEBUG, "XComEnforcer", "%s", msg.c_str());
-	#endif
-				}
-				XLevel()->Collision.RemoveFromCollision(this);
-				Location() = OldLocation;
+						std::ostringstream ss;
+						ss << "EncroachingStop: self=" << (Class ? Class->Name.ToString() : std::string("null"))
+						   << " from=(" << OldLocation.x << "," << OldLocation.y << "," << OldLocation.z << ")"
+						   << " wanted=(" << Location().x << "," << Location().y << "," << Location().z << ")"
+						   << " actor=" << (actor->Class ? actor->Class->Name.ToString() : std::string("null"))
+						   << " name=" << actor->Name.ToString()
+						   << " bStatic=" << (actor->bStatic() ? 1 : 0)
+						   << " bHidden=" << (actor->bHidden() ? 1 : 0)
+						   << " bBlockActors=" << (actor->bBlockActors() ? 1 : 0)
+						   << " bBlockPlayers=" << (actor->bBlockPlayers() ? 1 : 0)
+						   << " R=" << actor->CollisionRadius()
+						   << " H=" << actor->CollisionHeight()
+						   << " loc=(" << actor->Location().x << "," << actor->Location().y << "," << actor->Location().z << ")";
+						std::string msg = ss.str();
+						GLastMoveBlockInfo = msg;
+						LogMessage(msg);
+					}
+					XLevel()->Collision.RemoveFromCollision(this);
+					Location() = OldLocation;
 					XLevel()->Collision.AddToCollision(this);
 
 					CollisionHit hit;
@@ -577,11 +767,7 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 			if (actor == this)
 				continue;
 
-			bool isBlocking;
-			if (useBlockPlayers || UObject::TryCast<UPlayerPawn>(actor) || UObject::TryCast<UProjectile>(actor))
-				isBlocking = actor->bBlockPlayers() && bBlockPlayers();
-			else
-				isBlocking = actor->bBlockActors() && bBlockActors();
+			bool isBlocking = ActorCanBlock(actor, this, useBlockPlayers);
 
 			if (isBlocking)
 				CallEvent(actor, EventName::EncroachedBy, { ExpressionValue::ObjectValue(this) }).ToBool();
@@ -607,11 +793,7 @@ CollisionHit UActor::TryMove(const vec3& delta, bool dryRun, bool isOwnBaseBlock
 		if (hit.Actor != Level() && !hit.Actor->IsBasedOn(this) && !IsBasedOn(hit.Actor) && bCollideActors() && hit.Actor->bCollideActors())
 		{
 			// We can't touch stuff we are blocked by
-			bool isBlocking;
-			if (useBlockPlayers || UObject::TryCast<UPlayerPawn>(hit.Actor) || UObject::TryCast<UProjectile>(hit.Actor))
-				isBlocking = hit.Actor->bBlockPlayers() && bBlockPlayers();
-			else
-				isBlocking = hit.Actor->bBlockActors() && bBlockActors();
+			bool isBlocking = ActorCanBlock(hit.Actor, this, useBlockPlayers);
 			if (!isBlocking)
 				Touch(hit.Actor);
 		}

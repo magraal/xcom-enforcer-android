@@ -7,6 +7,9 @@
 #include "Packages/Engine/Resources/Level/UModel.h"
 #include "Engine.h"
 #include "VM/ScriptCall.h"
+#include "Packages/Core/UClass.h"
+#include <sstream>
+#include <map>
 
 ULevel::ULevel(NameString name, UClass* base, ObjectFlags flags) : ULevelBase(name, base, flags)
 {
@@ -39,6 +42,71 @@ void ULevel::Load(ObjectStream* stream)
 		spec.reachFlags = stream->ReadInt32();
 		spec.bPruned = stream->ReadInt8();
 		ReachSpecs.push_back(spec);
+	}
+
+	// Audit log of the loaded map geometry and collision data. This makes it
+	// possible to confirm on device that the .xcm model and BSP hulls were read
+	// correctly, and to spot broken collision bounds or hull plane references.
+	if (Model)
+	{
+		int cbNodes = 0;
+		int badCb = 0;
+		int badPlane = 0;
+		int badBBox = 0;
+		for (const BspNode& node : Model->Nodes)
+		{
+			if (node.CollisionBound < 0)
+				continue;
+			cbNodes++;
+			if ((size_t)node.CollisionBound >= Model->LeafHulls.size())
+			{
+				badCb++;
+				continue;
+			}
+			const int32_t* hull = &Model->LeafHulls[node.CollisionBound];
+			int count = 0;
+			while ((size_t)(node.CollisionBound + count) < Model->LeafHulls.size() && hull[count] >= 0)
+				count++;
+			if ((size_t)(node.CollisionBound + count) >= Model->LeafHulls.size())
+			{
+				badCb++;
+				continue;
+			}
+			for (int i = 0; i < count; i++)
+			{
+				int idx = hull[i] & 0x3fffffff;
+				if ((size_t)idx >= Model->Nodes.size())
+					badPlane++;
+			}
+			if ((size_t)(node.CollisionBound + count + 7) <= Model->LeafHulls.size())
+			{
+				const vec3* bbox = (const vec3*)(&hull[count + 1]);
+				if (bbox[0].x > bbox[1].x || bbox[0].y > bbox[1].y || bbox[0].z > bbox[1].z)
+					badBBox++;
+			}
+		}
+
+		// Actor property access is unsafe here: actors may still be delay-loaded,
+		// so only audit the model geometry and BSP hulls during ULevel::Load.
+		std::ostringstream ss;
+		ss << "MapLoad: level=" << Name.ToString()
+		   << " model=" << Model->Name.ToString()
+		   << " actors=" << Actors.size()
+		   << " vectors=" << Model->Vectors.size()
+		   << " points=" << Model->Points.size()
+		   << " nodes=" << Model->Nodes.size()
+		   << " surfs=" << Model->Surfaces.size()
+		   << " verts=" << Model->Vertices.size()
+		   << " collisionNodes=" << cbNodes
+		   << " leafHulls=" << Model->LeafHulls.size()
+		   << " leaves=" << Model->Leaves.size()
+		   << " bounds=" << Model->Bounds.size()
+		   << " rootOutside=" << Model->RootOutside
+		   << " linked=" << Model->Linked
+		   << " badCb=" << badCb
+		   << " badPlane=" << badPlane
+		   << " badBBox=" << badBBox;
+		LogMessage(ss.str());
 	}
 }
 
