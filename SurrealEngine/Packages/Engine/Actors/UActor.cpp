@@ -25,8 +25,19 @@ UActor* UActor::Spawn(UClass* SpawnClass, std::optional<UActor*> SpawnOwner, std
 		return nullptr;
 	}
 
-	vec3 location = SpawnLocation ? *SpawnLocation : Location();
+	vec3 requestedLocation = SpawnLocation ? *SpawnLocation : Location();
+	vec3 location = requestedLocation;
 	Rotator rotation = SpawnRotation ? *SpawnRotation : Rotation();
+
+	// Log the raw requested spawn location for debugging spawn shifts.
+	{
+		std::ostringstream _rl;
+		_rl << "SpawnRequest: class=" << SpawnClass->Name.ToString()
+		    << " requestedLoc=" << requestedLocation.x << "," << requestedLocation.y << "," << requestedLocation.z
+		    << " bCollideWorld=" << (SpawnClass->GetDefaultObject<UActor>()->bCollideWorld() ? 1 : 0)
+		    << " bCollideWhenPlacing=" << (SpawnClass->GetDefaultObject<UActor>()->bCollideWhenPlacing() ? 1 : 0);
+		LogMessage(_rl.str());
+	}
 
 	float radius = SpawnClass->GetDefaultObject<UActor>()->CollisionRadius();
 	float height = SpawnClass->GetDefaultObject<UActor>()->CollisionHeight();
@@ -124,6 +135,19 @@ UActor* UActor::Spawn(UClass* SpawnClass, std::optional<UActor*> SpawnOwner, std
 	      << " bBlockActors=" << (actor->bBlockActors() ? 1 : 0)
 	      << " bBlockPlayers=" << (actor->bBlockPlayers() ? 1 : 0);
 	LogMessage(_spss.str());
+	if (SpawnClass->Name.ToString().find("Boss") != std::string::npos ||
+	    SpawnClass->Name.ToString().find("Reaper") != std::string::npos ||
+	    SpawnClass->Name.ToString().find("Dinosaur") != std::string::npos)
+	{
+		std::ostringstream _boss;
+		_boss << "BossSpawn: class=" << SpawnClass->Name.ToString()
+		      << " requested=" << requestedLocation.x << "," << requestedLocation.y << "," << requestedLocation.z
+		      << " final=" << location.x << "," << location.y << "," << location.z
+		      << " actor=" << (actor ? actor->Name.ToString() : std::string("None"))
+		      << " bHidden=" << (actor && actor->bHidden() ? 1 : 0)
+		      << " DrawType=" << (actor ? (int)actor->DrawType() : -1);
+		LogMessage(_boss.str());
+	}
 	return actor;
 }
 

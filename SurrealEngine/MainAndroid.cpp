@@ -1,5 +1,7 @@
 #include "Precomp.h"
 #include "GameApp.h"
+#include "Engine.h"
+#include "Packages/Extension/Windows/TabGroup/URootWindow.h"
 #include "Utils/File.h"
 #include "Utils/Logger.h"
 #define SDL_MAIN_HANDLED
@@ -54,6 +56,17 @@ Java_org_surrealengine_xcomenforcer_MainActivity_nativeGetRecentLog(JNIEnv* env,
 			text += line + "\n";
 
 	return env->NewStringUTF(text.c_str());
+}
+
+// Reports whether a menu or dialog is currently open in the game UI.
+// TouchOverlayView uses this to hide the on-screen action buttons
+// (JUMP, DUCK, FIRE) while the player is in a menu.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_org_surrealengine_xcomenforcer_MainActivity_nativeIsMenuOpen(JNIEnv*, jclass)
+{
+	if (!engine || !engine->dxRootWindow)
+		return JNI_FALSE;
+	return engine->dxRootWindow->IsModalOpen() ? JNI_TRUE : JNI_FALSE;
 }
 
 // SDLActivity starts this function on its own thread. The arguments come from

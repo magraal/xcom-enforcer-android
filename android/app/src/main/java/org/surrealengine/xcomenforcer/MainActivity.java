@@ -129,6 +129,9 @@ public class MainActivity extends SDLActivity {
     /** Returns the last error lines of the engine as plain text. */
     private static native String nativeGetRecentLog(int maxLines);
 
+    /** True when a game menu or dialog is currently open. */
+    public static native boolean nativeIsMenuOpen();
+
     @Override
     protected String[] getArguments() {
         // The engine writes its config next to HOME. The app folder is always

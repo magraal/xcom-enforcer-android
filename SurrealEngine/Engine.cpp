@@ -1036,6 +1036,14 @@ void Engine::LoginPlayer()
 
 	pawn->LoadProperties();
 
+	{
+		std::ostringstream _pl;
+		_pl << "PlayerLogin: pawn=" << (pawn ? pawn->Name.ToString() : std::string("None"))
+		    << " loc=" << pawn->Location().x << "," << pawn->Location().y << "," << pawn->Location().z
+		    << " actorActuallySpawned=" << (actorActuallySpawned ? 1 : 0);
+		LogMessage(_pl.str());
+	}
+
 	if (auto pawnExt = UObject::TryCast<UPlayerPawnExt>(pawn))
 	{
 		// Unclear if this is how DeusEx spawned this object

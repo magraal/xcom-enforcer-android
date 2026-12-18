@@ -52,6 +52,10 @@ public class TouchOverlayView extends View {
     private boolean jumpPressed;
     private boolean duckPressed;
 
+    // True while the game is showing a menu or dialog. The action buttons
+    // (JUMP, DUCK, FIRE) are hidden then, so they cannot cover menu controls.
+    private boolean menuOpen = true;
+
     public TouchOverlayView(Context context) {
         super(context);
         setFocusable(false);
@@ -89,9 +93,18 @@ public class TouchOverlayView extends View {
         releaseAll();
     }
 
+    private void refreshMenuState() {
+        try {
+            menuOpen = MainActivity.nativeIsMenuOpen();
+        } catch (Throwable ignored) {
+            // The native side may not be ready yet; keep the last state.
+        }
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        refreshMenuState();
 
         if (joyActive) {
             paint.setStyle(Paint.Style.STROKE);
@@ -102,9 +115,12 @@ public class TouchOverlayView extends View {
             canvas.drawCircle(joyKnobX, joyKnobY, knobRadius, paint);
         }
 
-        drawButton(canvas, fireCx, fireCy, buttonRadius, "FIRE", firePressed);
-        drawButton(canvas, jumpCx, jumpCy, buttonRadius, "JUMP", jumpPressed);
-        drawButton(canvas, duckCx, duckCy, buttonRadius, "DUCK", duckPressed);
+        // Hide the action buttons while a menu or dialog is open.
+        if (!menuOpen) {
+            drawButton(canvas, fireCx, fireCy, buttonRadius, "FIRE", firePressed);
+            drawButton(canvas, jumpCx, jumpCy, buttonRadius, "JUMP", jumpPressed);
+            drawButton(canvas, duckCx, duckCy, buttonRadius, "DUCK", duckPressed);
+        }
     }
 
     private void drawButton(Canvas canvas, float cx, float cy, float r, String label, boolean pressed) {
@@ -138,17 +154,17 @@ public class TouchOverlayView extends View {
                 return false;
             }
 
-            if (inCircle(x, y, fireCx, fireCy, buttonRadius)) {
+            if (!menuOpen && inCircle(x, y, fireCx, fireCy, buttonRadius)) {
                 buttonByPointer.put(pointerId, 0);
                 pressFire(true);
                 return true;
             }
-            if (inCircle(x, y, jumpCx, jumpCy, buttonRadius)) {
+            if (!menuOpen && inCircle(x, y, jumpCx, jumpCy, buttonRadius)) {
                 buttonByPointer.put(pointerId, 1);
                 pressJump(true);
                 return true;
             }
-            if (inCircle(x, y, duckCx, duckCy, buttonRadius)) {
+            if (!menuOpen && inCircle(x, y, duckCx, duckCy, buttonRadius)) {
                 buttonByPointer.put(pointerId, 2);
                 pressDuck(true);
                 return true;

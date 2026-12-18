@@ -25,6 +25,23 @@ void ULevel::Load(ObjectStream* stream)
 {
 	ULevelBase::Load(stream);
 
+	// Log raw spawn locations of actors (especially PlayerStart) for debugging.
+	for (size_t i = 0; i < Actors.size(); i++)
+	{
+		UActor* a = Actors[i];
+		if (!a)
+			continue;
+		std::string cls = UObject::GetUClassFullName(a).ToString();
+		if (cls.find("PlayerStart") != std::string::npos || cls.find("Boss") != std::string::npos || cls.find("Reaper") != std::string::npos || cls.find("CreatureFactory") != std::string::npos)
+		{
+			std::ostringstream _ps;
+			_ps << "LevelActor: idx=" << i << " class=" << cls << " name=" << a->Name.ToString()
+			    << " loc=" << a->Location().x << "," << a->Location().y << "," << a->Location().z
+			    << " rot=" << a->Rotation().Yaw << "," << a->Rotation().Pitch << "," << a->Rotation().Roll;
+			LogMessage(_ps.str());
+		}
+	}
+
 	Model = stream->ReadObject<UModel>();
 
 	if (Model)

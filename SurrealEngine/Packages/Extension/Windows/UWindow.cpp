@@ -175,7 +175,13 @@ float UWindow::GetVirtualHeight()
 float UWindow::GetVirtualScale()
 {
 	// Assume it was originally designed for 800x600. Find the closest clean integer scale factor.
+#ifdef __ANDROID__
+	// Larger scale on phone screens so the menu fills the landscape viewport
+	// instead of a tiny centered box.
+	return std::max(std::round(engine->viewport->ViewportHeight() / 450.0f), 2.0f);
+#else
 	return std::max(std::round(engine->viewport->ViewportHeight() / 600.0f), 1.0f);
+#endif
 }
 
 void UWindow::AddActorRef(UObject* refActor)
