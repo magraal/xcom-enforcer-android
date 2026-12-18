@@ -249,12 +249,20 @@ public:
 	inline const void* Ptr(const UProperty* prop) const;
 	inline const void* Ptr(size_t offset) const;
 
+	// Called when a property offset is outside this data block. Writes a full
+	// diagnostic to Logcat and returns a safe zeroed scratch buffer instead of
+	// aborting the map. prop can be nullptr for raw native property offsets.
+	void* OutOfBoundsPtr(const UProperty* prop, size_t offset, bool writing);
+	const void* OutOfBoundsPtr(const UProperty* prop, size_t offset) const;
+	void LogOutOfBounds(const char* op, const UProperty* prop, size_t offset, size_t needed, bool writing, int arrayIndex, int serializedSize) const;
+
 	template<typename T>
 	T& Value(size_t offset) { return *reinterpret_cast<T*>(static_cast<uint8_t*>(Data) + offset); }
 
 	void* Data = nullptr;
 	size_t Size = 0;
 	UClass* Class = nullptr;
+	UObject* Owner = nullptr;
 
 private:
 	void Reset();
@@ -463,12 +471,12 @@ inline void* PropertyDataBlock::Ptr(size_t offset)
 {
 	if (offset < Size)
 		return static_cast<uint8_t*>(Data) + offset;
-	Exception::Throw("Property offset out of bounds!");
+	return OutOfBoundsPtr(nullptr, offset, true);
 }
 
 inline const void* PropertyDataBlock::Ptr(size_t offset) const
 {
 	if (offset < Size)
 		return static_cast<const uint8_t*>(Data) + offset;
-	Exception::Throw("Property offset out of bounds!");
+	return OutOfBoundsPtr(nullptr, offset);
 }

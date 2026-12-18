@@ -25,15 +25,25 @@ public:
 		return CreateNullTexture();
 	}
 
+	// Bright purple placeholder for a missing mesh or skin texture.
+	GLCachedTexture* GetDebugEmptyTexture()
+	{
+		if (DebugEmptyTexture)
+			return DebugEmptyTexture.get();
+		return CreateDebugEmptyTexture();
+	}
+
 private:
 	void UploadTexture(TextureInfo* info, bool masked, GLCachedTexture* tex);
 	GLCachedTexture* CreateNullTexture();
+	GLCachedTexture* CreateDebugEmptyTexture();
 
 	GLCachedTexture* GetFromCache(int masked, uint64_t cacheID);
 
 	GLRenderDevice* renderer = nullptr;
 	std::unordered_map<uint64_t, std::unique_ptr<GLCachedTexture>> TextureCache[2];
 	std::unique_ptr<GLCachedTexture> NullTexture;
+	std::unique_ptr<GLCachedTexture> DebugEmptyTexture;
 
 	std::pair<uint64_t, GLCachedTexture*> LastTextureResult[2];
 };

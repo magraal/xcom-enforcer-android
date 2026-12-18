@@ -7,12 +7,19 @@
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
 #include <jni.h>
+#include <atomic>
 #include <cstdlib>
 #include <deque>
+#include <string>
 #include <filesystem>
 
 // Root folder of the game data, given by MainActivity through JNI.
 static std::string androidGameFolder;
+
+std::string GetAndroidGameFolder()
+{
+	return androidGameFolder;
+}
 
 extern "C" JNIEXPORT void JNICALL
 Java_org_surrealengine_xcomenforcer_MainActivity_nativeSetGameFolder(JNIEnv* env, jclass, jstring path)
@@ -58,26 +65,51 @@ Java_org_surrealengine_xcomenforcer_MainActivity_nativeGetRecentLog(JNIEnv* env,
 	return env->NewStringUTF(text.c_str());
 }
 
+// Menu state is updated on the engine thread and read from the Android UI
+// thread. The UI thread must never walk the window tree itself because the
+// engine can add or remove windows at the same time.
+static std::atomic<bool> androidMenuOpen(false);
+
+// Tells whether the game is showing a menu or dialog right now.
+// Runs on the engine thread once per frame.
+void UpdateAndroidMenuState()
+{
+	bool open = false;
+	std::string detail;
+	if (engine && engine->dxRootWindow)
+	{
+		URootWindow* root = engine->dxRootWindow;
+		open = root->IsModalOpen();
+		// The main menu, options and multiplayer screens are plain windows
+		// under the root window (not modal), so a visible child window
+		// also counts as a menu. The in-game HUD is drawn on the canvas,
+		// not on a window.
+		for (UWindow* cur = root->firstChild(); cur; cur = cur->nextSibling())
+		{
+			if (cur->bIsVisible() && cur->Width() > 32.0f && cur->Height() > 32.0f)
+				open = true;
+			if (cur->bIsVisible())
+			{
+				detail += " " + UObject::GetUClassFullName(cur).ToString();
+				detail += "[" + std::to_string((int)cur->Width()) + "x" + std::to_string((int)cur->Height()) + "]";
+			}
+		}
+	}
+	bool previous = androidMenuOpen.exchange(open);
+	if (previous != open)
+	{
+		LogMessage(std::string("MenuState: ") + (open ? "open" : "closed") + detail);
+	}
+}
+
 // Reports whether a menu or dialog is currently open in the game UI.
 // TouchOverlayView uses this to hide the on-screen action buttons
-// (JUMP, DUCK, FIRE) while the player is in a menu.
+// (JUMP, DUCK, FIRE) while the player is in a menu, and to let touches
+// reach the menu buttons.
 extern "C" JNIEXPORT jboolean JNICALL
 Java_org_surrealengine_xcomenforcer_MainActivity_nativeIsMenuOpen(JNIEnv*, jclass)
 {
-	if (!engine || !engine->dxRootWindow)
-		return JNI_FALSE;
-	URootWindow* root = engine->dxRootWindow;
-	if (root->IsModalOpen())
-		return JNI_TRUE;
-	// The main menu and the multiplayer screens are plain windows under the
-	// root window (not modal), so a visible child window also counts as a
-	// menu. The in-game HUD is drawn on the canvas, not on a window.
-	for (UWindow* cur = root->firstChild(); cur; cur = cur->nextSibling())
-	{
-		if (cur->bIsVisible() && cur->Width() > 32.0f && cur->Height() > 32.0f)
-			return JNI_TRUE;
-	}
-	return JNI_FALSE;
+	return androidMenuOpen.load() ? JNI_TRUE : JNI_FALSE;
 }
 
 // SDLActivity starts this function on its own thread. The arguments come from

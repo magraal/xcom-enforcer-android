@@ -95,7 +95,13 @@ public class TouchOverlayView extends View {
 
     private void refreshMenuState() {
         try {
-            menuOpen = MainActivity.nativeIsMenuOpen();
+            boolean nowOpen = MainActivity.nativeIsMenuOpen();
+            if (nowOpen != menuOpen) {
+                menuOpen = nowOpen;
+                if (menuOpen)
+                    releaseAll();
+                invalidate();
+            }
         } catch (Throwable ignored) {
             // The native side may not be ready yet; keep the last state.
         }
@@ -105,6 +111,14 @@ public class TouchOverlayView extends View {
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         refreshMenuState();
+
+        // Menus use the normal SDL touch to mouse path. Do not draw or hold
+        // any in-game control while a menu is open.
+        if (menuOpen) {
+            if (joyActive || firePressed || jumpPressed || duckPressed)
+                releaseAll();
+            return;
+        }
 
         if (joyActive) {
             paint.setStyle(Paint.Style.STROKE);
@@ -141,6 +155,15 @@ public class TouchOverlayView extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        refreshMenuState();
+        // On menus and dialogs let the event go to the SDL view below, so a
+        // tap is handled at the same screen position where the menu button is
+        // drawn. The menu windows scale the coordinates themselves.
+        if (menuOpen) {
+            releaseAll();
+            return false;
+        }
+
         int action = e.getActionMasked();
         int index = e.getActionIndex();
         int pointerId = e.getPointerId(index);

@@ -14,6 +14,43 @@
 #include "Engine.h"
 #include "Utils/Exception.h"
 #include "Utils/AlignedAlloc.h"
+#include "Utils/Logger.h"
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <unordered_set>
+
+#ifdef __ANDROID__
+// Returns the game folder chosen on Android (empty if not available yet).
+std::string GetAndroidGameFolder();
+#endif
+
+#ifdef __ANDROID__
+// Keep the first unique property diagnostics in a file the phone user can
+// open with a file manager. The normal engine log is in app storage, and the
+// in-game LOG button cannot be reached when the game stops on an error.
+static void AppendPropertyDiagnostic(const std::string& line)
+{
+	static std::unordered_set<std::string> seen;
+	if (!seen.insert(line).second)
+		return;
+
+	std::string folder;
+	if (engine && !engine->LaunchInfo.gameRootFolder.empty())
+		folder = engine->LaunchInfo.gameRootFolder;
+	else
+		folder = GetAndroidGameFolder();
+	if (folder.empty())
+		return;
+
+	static bool firstWrite = true;
+	std::string path = folder + "/PROPERTY_OOB.txt";
+	std::ofstream file(path, firstWrite ? (std::ios::out | std::ios::trunc) : (std::ios::out | std::ios::app));
+	firstWrite = false;
+	if (file)
+		file << line << "\n";
+}
+#endif
 
 UObject::UObject(NameString name, UClass* cls, ObjectFlags flags) : Name(name), Class(cls), Flags(flags)
 {
@@ -47,6 +84,7 @@ void UObject::LoadNow()
 			if (auto c = UObject::TryCast<UClass>(this))
 			{
 				PropertyData.Init(c);
+				PropertyData.Owner = c;
 				SetObject("Outer", info->Outer);
 				SetObject("Class", Class);
 				SetName("Name", Name);
@@ -120,6 +158,7 @@ void UObject::Load(ObjectStream* stream)
 	if (!UObject::TryCast<UClass>(this))
 	{
 		PropertyData.Init(Class);
+		PropertyData.Owner = this;
 		PropertyData.Load(stream);
 		if (Class && !Class->Properties.empty())
 		{
@@ -184,6 +223,21 @@ PropertyDataOffset UObject::GetPropertyDataOffset(const NameString& name) const
 	{
 		if (prop->Name == name)
 			return prop->DataOffset;
+	}
+	// A missing native property would leave DataOffset at ~0 and later throw
+	// "Property offset out of bounds!". Log which class and property failed
+	// so the reason is visible in Logcat.
+	static std::unordered_set<std::string> loggedMissing;
+	std::string packageName = (PropertyData.Class && PropertyData.Class->package) ? PropertyData.Class->package->GetPackageName().ToString() : "<none>";
+	std::string className = PropertyData.Class ? PropertyData.Class->Name.ToString() : "<none>";
+	std::string key = packageName + "." + className + "." + name.ToString();
+	if (loggedMissing.insert(key).second)
+	{
+		std::string line = "PropertyOffsetMissing: package=" + packageName + " class=" + className + " property=" + name.ToString();
+		LogMessage(line);
+#ifdef __ANDROID__
+		AppendPropertyDiagnostic(line);
+#endif
 	}
 	return PropertyDataOffset();
 }
@@ -554,6 +608,79 @@ void UObject::CriticalDelete()
 
 /////////////////////////////////////////////////////////////////////////////
 
+void PropertyDataBlock::LogOutOfBounds(const char* op, const UProperty* prop, size_t offset, size_t needed, bool writing, int arrayIndex, int serializedSize) const
+{
+	std::string packageName = (Class && Class->package) ? Class->package->GetPackageName().ToString() : "<none>";
+	std::string className = Class ? Class->Name.ToString() : "<none>";
+	std::string ownerName = Owner ? Owner->Name.ToString() : "<none>";
+	std::string propName = "<unresolved native property offset>";
+	int propIndex = -1;
+	int propArrayDim = 0;
+	size_t propElementSize = 0;
+	if (Class)
+	{
+		for (size_t i = 0; i < Class->Properties.size(); i++)
+		{
+			UProperty* p = Class->Properties[i];
+			if (p == prop || (!prop && p->DataOffset.DataOffset == offset))
+			{
+				propIndex = (int)i;
+				propName = p->Name.ToString();
+				propArrayDim = p->ArrayDimension;
+				propElementSize = p->ElementSize();
+				if (prop)
+					break;
+			}
+		}
+	}
+
+	std::ostringstream ss;
+	ss << "PROPERTY_OOB: op=" << op
+	   << " package=" << packageName
+	   << " class=" << className
+	   << " object=" << ownerName
+	   << " export=" << (Owner ? (int)Owner->exportIndex : -1)
+	   << " property=" << propName
+	   << " propIndex=" << propIndex
+	   << " propArrayDim=" << propArrayDim
+	   << " propElementSize=" << propElementSize
+	   << " arrayIndex=" << arrayIndex
+	   << " offset=" << offset
+	   << " needed=" << needed
+	   << " blockSize=" << Size
+	   << " classStructSize=" << (Class ? Class->StructSize : 0)
+	   << " serializedSize=" << serializedSize
+	   << " writing=" << (writing ? 1 : 0);
+	LogMessage(ss.str());
+#ifdef __ANDROID__
+	AppendPropertyDiagnostic(ss.str());
+#endif
+
+	static std::unordered_set<std::string> loggedStacks;
+	std::string key = className + "." + propName + "#" + std::to_string(offset);
+	if (loggedStacks.insert(key).second)
+	{
+		LogBacktrace("PROPERTY_OOB_STACK");
+		if (loggedStacks.size() > 64)
+			loggedStacks.clear();
+	}
+}
+
+void* PropertyDataBlock::OutOfBoundsPtr(const UProperty* prop, size_t offset, bool writing)
+{
+	LogOutOfBounds("Ptr", prop, offset, 0, writing, prop ? 0 : -1, 0);
+	static thread_local uint8_t scratch[512];
+	memset(scratch, 0, sizeof(scratch));
+	return scratch;
+}
+
+const void* PropertyDataBlock::OutOfBoundsPtr(const UProperty* prop, size_t offset) const
+{
+	LogOutOfBounds("Ptr", prop, offset, 0, false, prop ? 0 : -1, 0);
+	static const uint8_t zeros[512] = {};
+	return zeros;
+}
+
 void PropertyDataBlock::Reset()
 {
 	// To do: this crashes as the class might have been destroyed first
@@ -576,6 +703,7 @@ void PropertyDataBlock::Init(UClass* cls)
 
 	bool isDefaultBlock = (&cls->PropertyData == this);
 
+	Owner = isDefaultBlock ? static_cast<UObject*>(cls) : nullptr;
 	Class = cls;
 	Size = cls->StructSize;
 	Data = AlignedAlloc(cls->StructAlignment, cls->StructSize);
@@ -712,14 +840,42 @@ void PropertyDataBlock::Load(ObjectStream* stream)
 #endif
 		}
 
-		void* data = Ptr(prop);
+		// Validate the property layout against this data block before touching
+		// memory. A broken or version-mismatched property on a map actor must
+		// not stop the map from loading: log it and skip its serialized value.
+		size_t propOffset = prop->DataOffset.DataOffset;
+		size_t propSize = prop->ArraySize();
+		if (propOffset >= Size || propSize > Size - propOffset)
+		{
+			LogOutOfBounds("Load", prop, propOffset, propSize, false, header.arrayIndex, header.size);
+			if (header.type != UPT_Bool)
+				stream->Skip(header.size);
+			continue;
+		}
 
 		if (header.arrayIndex < 0 || header.arrayIndex >= prop->ArrayDimension)
-			Exception::Throw("Array property is out of bounds!");
+		{
+			LogOutOfBounds("Load.ArrayIndex", prop, propOffset, propSize, false, header.arrayIndex, header.size);
+			if (header.type != UPT_Bool)
+				stream->Skip(header.size);
+			continue;
+		}
+
+		size_t elementOffset = propOffset + (size_t)header.arrayIndex * prop->ElementPitch();
+		size_t elementSize = prop->ElementSize();
+		if (elementOffset >= Size || elementSize > Size - elementOffset)
+		{
+			LogOutOfBounds("Load.Element", prop, elementOffset, elementSize, false, header.arrayIndex, header.size);
+			if (header.type != UPT_Bool)
+				stream->Skip(header.size);
+			continue;
+		}
+
+		void* data = static_cast<uint8_t*>(Data) + elementOffset;
 
 		prop->Flags |= ObjectFlags::TagExp;
 		uint32_t valueStart = stream->Tell();
-		prop->LoadValue(static_cast<uint8_t*>(data) + header.arrayIndex * prop->ElementPitch(), stream, header);
+		prop->LoadValue(data, stream, header);
 
 		// The property header stores the serialized byte size of struct values. Use it to keep
 		// the stream aligned when the struct definition in the package differs from ours

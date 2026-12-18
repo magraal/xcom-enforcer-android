@@ -12,6 +12,7 @@
 #include "Utils/File.h"
 #include <stdexcept>
 #include <iostream>
+#include <filesystem>
 #ifdef __ANDROID__
 #define SDL_MAIN_HANDLED
 #include <SDL.h>
@@ -108,6 +109,23 @@ int GameApp::runDirect(Array<std::string> args)
 	{
 		// Show the missing file or package on the screen and in the log.
 		LogErrorToLogcat(std::string("The game stopped: ") + e.what());
+
+		// Save the full engine log next to the game data so the phone user can
+		// open it with a file manager and send it. The in-game LOG button is
+		// not reachable when the game stops.
+		try
+		{
+			std::string crashLog;
+			if (!args.empty())
+				crashLog = (std::filesystem::path(args[0]) / "XComEnforcer-crash-log.txt").string();
+			else
+				crashLog = (Directory::localAppData() / "SurrealEngine/SE-Log-LastRun.txt").string();
+			Logger::Get()->SaveLogAsPlaintext(crashLog);
+		}
+		catch (...)
+		{
+		}
+
 		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "X-COM: Enforcer", e.what(), nullptr);
 	}
 

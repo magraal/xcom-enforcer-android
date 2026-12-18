@@ -12,6 +12,10 @@
 #include "Packages/Extension/Windows/UGC.h"
 #include "Packages/Extension/Windows/TabGroup/URootWindow.h"
 
+#ifdef __ANDROID__
+void UpdateAndroidMenuState();
+#endif
+
 void RenderSubsystem::PreRenderWindows(UCanvas* canvas)
 {
 	if (!engine->dxRootWindow)
@@ -19,6 +23,9 @@ void RenderSubsystem::PreRenderWindows(UCanvas* canvas)
 
 	engine->dxRootWindow->UpdateFocus();
 	engine->dxRootWindow->UpdateLayout();
+#ifdef __ANDROID__
+	UpdateAndroidMenuState();
+#endif
 }
 
 void RenderSubsystem::PostRenderWindows(UCanvas* canvas)

@@ -6,6 +6,9 @@
 
 void LogMessage(const std::string& message);
 void LogUnimplemented(const std::string& message);
+// Writes the current native call stack to Logcat (tag XComEnforcer).
+// Does nothing on platforms without a backtrace helper.
+void LogBacktrace(const std::string& tag);
 
 struct LogMessageLine
 {

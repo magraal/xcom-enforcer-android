@@ -12,6 +12,16 @@
 #include "Packages/Engine/Actors/NavigationPoint/UNavigationPoint.h"
 #include "Packages/Engine/Resources/Mesh/USkeletalMesh.h"
 #include "Packages/Engine/Resources/Level/UModel.h"
+#include "Utils/Logger.h"
+#include <unordered_set>
+
+static void LogMissingMeshTexture(UActor* actor, UMesh* mesh)
+{
+	static std::unordered_set<std::string> logged;
+	std::string key = UObject::GetUClassFullName(actor).ToString() + ":" + mesh->Name.ToString();
+	if (logged.insert(key).second)
+		LogMessage("MissingMeshTexture: class=" + key + " (using DEBUGEMPTY purple fallback)");
+}
 
 bool VisibleMesh::DrawMesh(VisibleFrame* frame, UActor* actor, bool wireframe, bool translucentPass)
 {
@@ -157,7 +167,11 @@ bool VisibleMesh::DrawMesh(VisibleFrame* frame, UActor* actor, UActor* lightLoca
 		uint32_t renderflags = tri.PolyFlags | polyflags;
 		UTexture* tex = (renderflags & PF_Environment) ? engine->render->Mesh.envmap : engine->render->Mesh.textures[tri.TextureIndex];
 		if (!tex)
-			continue;
+		{
+			// Missing mesh/skin texture: draw the bright purple DEBUGEMPTY
+			// fallback so the problem is visible, not an invisible hole.
+			LogMissingMeshTexture(actor, mesh);
+		}
 
 		bool isTranslucent = (renderflags & (PF_Translucent | PF_Modulated | PF_Highlighted)) != 0;
 		if (isTranslucent && !translucentPass)
@@ -471,9 +485,12 @@ bool VisibleMesh::DrawLodMeshFace(VisibleFrame* frame, UActor* actor, UActor* li
 		uint32_t renderflags = material.PolyFlags | polyFlags;
 		UTexture* tex = (renderflags & PF_Environment) ? engine->render->Mesh.envmap : engine->render->Mesh.textures[material.TextureIndex];
 
-		// skip if no texture
 		if (!tex)
-			continue;
+		{
+			// Missing mesh/skin texture: draw the bright purple DEBUGEMPTY
+			// fallback so the problem is visible, not an invisible hole.
+			LogMissingMeshTexture(actor, mesh);
+		}
 
 		bool isTranslucent = (renderflags & (PF_Translucent | PF_Modulated | PF_Highlighted)) != 0;
 		if (isTranslucent && !translucentPass)
@@ -692,7 +709,11 @@ bool VisibleMesh::DrawMeshDX(VisibleFrame* frame, UActor* actor, UActor* lightLo
 		uint32_t renderflags = tri.PolyFlags | polyflags;
 		UTexture* tex = (renderflags & PF_Environment) ? engine->render->Mesh.envmap : engine->render->Mesh.textures[tri.TextureIndex];
 		if (!tex)
-			continue;
+		{
+			// Missing mesh/skin texture: draw the bright purple DEBUGEMPTY
+			// fallback so the problem is visible, not an invisible hole.
+			LogMissingMeshTexture(actor, mesh);
+		}
 
 		bool isTranslucent = (renderflags & (PF_Translucent | PF_Modulated | PF_Highlighted)) != 0;
 		if (isTranslucent && !translucentPass)
@@ -942,9 +963,12 @@ bool VisibleMesh::DrawLodMeshFaceDX(VisibleFrame* frame, UActor* actor, UActor* 
 		uint32_t renderflags = material.PolyFlags | polyFlags;
 		UTexture* tex = (renderflags & PF_Environment) ? engine->render->Mesh.envmap : engine->render->Mesh.textures[material.TextureIndex];
 
-		// skip if no texture
 		if (!tex)
-			continue;
+		{
+			// Missing mesh/skin texture: draw the bright purple DEBUGEMPTY
+			// fallback so the problem is visible, not an invisible hole.
+			LogMissingMeshTexture(actor, mesh);
+		}
 
 		bool isTranslucent = (renderflags & (PF_Translucent | PF_Modulated | PF_Highlighted)) != 0;
 		if (isTranslucent && !translucentPass)

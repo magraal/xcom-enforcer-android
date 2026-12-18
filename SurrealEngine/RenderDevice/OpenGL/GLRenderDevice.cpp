@@ -1898,7 +1898,8 @@ void GLRenderDevice::DrawGouraudPolygon(TextureInfo& Info, const GouraudVertex* 
 
 	PolyFlags = ApplyPrecedenceRules(PolyFlags);
 
-	GLCachedTexture* tex = Textures->GetTexture(&Info, !!(PolyFlags & PF_Masked));
+	// A mesh/skin with no texture draws the bright purple DEBUGEMPTY fallback.
+	GLCachedTexture* tex = Info.Texture ? Textures->GetTexture(&Info, !!(PolyFlags & PF_Masked)) : Textures->GetDebugEmptyTexture();
 
 	SetPipeline(PolyFlags, false);
 	SetDescriptorSet(PolyFlags, tex);

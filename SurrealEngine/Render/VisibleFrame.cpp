@@ -60,16 +60,20 @@ void VisibleFrame::SetupSceneFrame(const mat4& worldToView, const vec4& portalPl
 
 		// Center, scale and possibly extend viewport if it covers the entire root window
 #ifdef __ANDROID__
-		// The main menu background viewport was 4:3 in the script and left black
-		// bars on the sides of the wide phone screen. When a viewport spans the
-		// full root height, let it cover the full screen width instead.
-		if (h >= engine->dxRootWindow->Height() * 0.98f && w < engine->dxRootWindow->Width())
+		// The main menu, options and multiplayer background viewport was 4:3 in
+		// the script and left black bars on the sides of the wide phone screen.
+		// The root window is a centered 4:3 layout, so a viewport that covers
+		// the full root height is the menu background: stretch it to the full
+		// landscape width. The projection below keeps the aspect ratio, so the
+		// logo and characters are not squished.
+		float screenVirtualWidth = std::ceil(engine->viewport->ViewportWidth() / virtscale);
+		if (h >= engine->dxRootWindow->Height() * 0.98f)
 		{
 			x = 0.0f;
-			w = engine->dxRootWindow->Width();
+			w = screenVirtualWidth;
 		}
 #endif
-		if (x <= 0.0f && w >= engine->dxRootWindow->Width())
+		if (x <= 0.0f && w >= engine->dxRootWindow->Width() * 0.98f)
 		{
 			x = 0.0f;
 			w = (float)engine->viewport->ViewportWidth();

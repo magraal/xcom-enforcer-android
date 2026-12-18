@@ -4,10 +4,64 @@
 #include "Utils/JsonValue.h"
 #ifdef __ANDROID__
 #include <android/log.h>
+#include <unwind.h>
+#include <dlfcn.h>
+#include <cxxabi.h>
 #endif
 #include "Utils/File.h"
 #include "VM/Frame.h"
 #include <unordered_set>
+
+#ifdef __ANDROID__
+struct BacktraceState
+{
+	void* addrs[24];
+	int count = 0;
+};
+
+static _Unwind_Reason_Code CollectBacktraceFrame(_Unwind_Context* ctx, void* arg)
+{
+	BacktraceState* state = static_cast<BacktraceState*>(arg);
+	if (state->count >= 24)
+		return _URC_END_OF_STACK;
+	uintptr_t ip = _Unwind_GetIP(ctx);
+	if (ip == 0)
+		return _URC_NO_REASON;
+	state->addrs[state->count++] = reinterpret_cast<void*>(ip);
+	return _URC_NO_REASON;
+}
+#endif
+
+void LogBacktrace(const std::string& tag)
+{
+#ifdef __ANDROID__
+	BacktraceState state;
+	_Unwind_Backtrace(CollectBacktraceFrame, &state);
+	for (int i = 0; i < state.count; i++)
+	{
+		Dl_info info = {};
+		std::string name = "?";
+		if (dladdr(state.addrs[i], &info) && info.dli_sname)
+		{
+			int status = 0;
+			char* demangled = abi::__cxa_demangle(info.dli_sname, nullptr, nullptr, &status);
+			if (demangled && status == 0)
+			{
+				name = demangled;
+				free(demangled);
+			}
+			else
+			{
+				name = info.dli_sname;
+				free(demangled);
+			}
+		}
+		__android_log_print(ANDROID_LOG_DEBUG, "XComEnforcer", "%s: #%d %s", tag.c_str(), i, name.c_str());
+	}
+#else
+	(void)tag;
+#endif
+}
 
 void LogMessage(const std::string& message)
 {

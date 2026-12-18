@@ -103,3 +103,19 @@ GLCachedTexture* GLTextureManager::CreateNullTexture()
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 	return NullTexture.get();
 }
+
+GLCachedTexture* GLTextureManager::CreateDebugEmptyTexture()
+{
+	DebugEmptyTexture.reset(new GLCachedTexture());
+	// RGBA bytes: R=255, G=0, B=255, A=255 -> bright purple DEBUGEMPTY.
+	uint32_t purple = 0xffff00ff;
+	DebugEmptyTexture->Texture = std::make_shared<GLTexture2D>();
+	glBindTexture(GL_TEXTURE_2D, DebugEmptyTexture->Texture->Handle);
+	glTexImage2D(GL_TEXTURE_2D, 0, GLES::Get().Major >= 3 ? GL_RGBA8 : GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, &purple);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+	DebugEmptyTexture->UScale = 1.0f;
+	DebugEmptyTexture->VScale = 1.0f;
+	DebugEmptyTexture->UMult = 1.0f;
+	DebugEmptyTexture->VMult = 1.0f;
+	return DebugEmptyTexture.get();
+}
