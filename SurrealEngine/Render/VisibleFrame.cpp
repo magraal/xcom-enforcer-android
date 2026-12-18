@@ -59,6 +59,16 @@ void VisibleFrame::SetupSceneFrame(const mat4& worldToView, const vec4& portalPl
 		float h = engine->dxRootWindow->renderHeight();
 
 		// Center, scale and possibly extend viewport if it covers the entire root window
+#ifdef __ANDROID__
+		// The main menu background viewport was 4:3 in the script and left black
+		// bars on the sides of the wide phone screen. When a viewport spans the
+		// full root height, let it cover the full screen width instead.
+		if (h >= engine->dxRootWindow->Height() * 0.98f && w < engine->dxRootWindow->Width())
+		{
+			x = 0.0f;
+			w = engine->dxRootWindow->Width();
+		}
+#endif
 		if (x <= 0.0f && w >= engine->dxRootWindow->Width())
 		{
 			x = 0.0f;

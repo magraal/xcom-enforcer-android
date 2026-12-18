@@ -66,7 +66,18 @@ Java_org_surrealengine_xcomenforcer_MainActivity_nativeIsMenuOpen(JNIEnv*, jclas
 {
 	if (!engine || !engine->dxRootWindow)
 		return JNI_FALSE;
-	return engine->dxRootWindow->IsModalOpen() ? JNI_TRUE : JNI_FALSE;
+	URootWindow* root = engine->dxRootWindow;
+	if (root->IsModalOpen())
+		return JNI_TRUE;
+	// The main menu and the multiplayer screens are plain windows under the
+	// root window (not modal), so a visible child window also counts as a
+	// menu. The in-game HUD is drawn on the canvas, not on a window.
+	for (UWindow* cur = root->firstChild(); cur; cur = cur->nextSibling())
+	{
+		if (cur->bIsVisible() && cur->Width() > 32.0f && cur->Height() > 32.0f)
+			return JNI_TRUE;
+	}
+	return JNI_FALSE;
 }
 
 // SDLActivity starts this function on its own thread. The arguments come from

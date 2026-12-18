@@ -153,17 +153,29 @@ void UWindow::UpdateLayout()
 
 float UWindow::GetVirtualWidth()
 {
+#ifdef __ANDROID__
+	// Fill the full landscape width. A 4:3 box left black bars on both sides
+	// of a phone screen and made the menu look small.
+	float scale = GetVirtualScale();
+	return std::ceil(engine->viewport->ViewportWidth() / scale);
+#else
 	// Force a 4:3 ratio for the root window as ConWindowActive.CalculateWindowSizes depends on it
 	return std::round(GetVirtualHeight() * 4 / 3);
+#endif
 }
 
 float UWindow::GetExtendedVirtualWidth()
 {
-	// Extend up to 16:9 instead of staying in the 4:3 box of the root window
 	float scale = GetVirtualScale();
 	float realWidth = std::ceil(engine->viewport->ViewportWidth() / scale);
+#ifdef __ANDROID__
+	// No 16:9 cap: use the whole phone display width.
+	return realWidth;
+#else
+	// Extend up to 16:9 instead of staying in the 4:3 box of the root window
 	float maxWidth = GetVirtualHeight() * (16.0f / 9.0f);
 	return std::min(realWidth, maxWidth);
+#endif
 }
 
 float UWindow::GetVirtualHeight()
@@ -174,12 +186,13 @@ float UWindow::GetVirtualHeight()
 
 float UWindow::GetVirtualScale()
 {
-	// Assume it was originally designed for 800x600. Find the closest clean integer scale factor.
 #ifdef __ANDROID__
-	// Larger scale on phone screens so the menu fills the landscape viewport
-	// instead of a tiny centered box.
-	return std::max(std::round(engine->viewport->ViewportHeight() / 450.0f), 2.0f);
+	// The menu layout is designed around 960x720. Keep the virtual height at
+	// 720 on every phone, so the menu fills the display height at full size
+	// (the earlier 450 base gave a 427 unit tall layout and a small menu).
+	return std::max(engine->viewport->ViewportHeight() / 720.0f, 0.25f);
 #else
+	// Assume it was originally designed for 800x600. Find the closest clean integer scale factor.
 	return std::max(std::round(engine->viewport->ViewportHeight() / 600.0f), 1.0f);
 #endif
 }
