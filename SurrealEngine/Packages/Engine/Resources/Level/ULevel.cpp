@@ -213,8 +213,14 @@ void ULevel::Tick(float elapsed, bool gamePaused)
 		playerLoc = playerActor->Location();
 		hasPlayer = true;
 	}
-	const float OPT_DIST = 3000.0f;
+	// Distance tuning: skip ticks only for actors far enough away that the
+	// player cannot see or interact with them. Kept fairly large so gameplay
+	// (spawning, approaching monsters) is not broken by over-aggressive culling.
+	const float OPT_DIST = 5000.0f;
 	const float OPT_DIST2 = OPT_DIST * OPT_DIST;
+	// Carcasses are dead remains; clean them up a bit closer to free memory.
+	const float CARCASS_DIST = 3000.0f;
+	const float CARCASS_DIST2 = CARCASS_DIST * CARCASS_DIST;
 
 	if (gamePaused)
 	{
@@ -249,12 +255,27 @@ void ULevel::Tick(float elapsed, bool gamePaused)
 			{
 				const float d2 = dist_squared(a->Location(), playerLoc);
 				const bool farAway = d2 > OPT_DIST2;
-				if (farAway && (a->IsA("Carcass") || a->IsA("Gib") || a->IsA("CarcassFragment")))
+				const bool farCarcass = d2 > CARCASS_DIST2;
+				// Class name of this actor, used to keep gameplay-critical actors
+				// (triggers, pickups, spawners) ticking even if they happen to be
+				// Pawns (e.g. FlyingSpawner).
+				const std::string clsName = UObject::GetUClassFullName(a).ToString();
+				const bool isGameplayCritical =
+					clsName.find("Trigger") != std::string::npos ||
+					clsName.find("Pickup") != std::string::npos ||
+					clsName.find("Inventory") != std::string::npos ||
+					clsName.find("Spawner") != std::string::npos ||
+					clsName.find("Factory") != std::string::npos ||
+					clsName.find("NavigationPoint") != std::string::npos;
+				if (farCarcass && (a->IsA("Carcass") || a->IsA("Gib") || a->IsA("CarcassFragment")))
 				{
 					a->Destroy();
 					continue;
 				}
-				if (farAway && a->IsA("Pawn") && !a->bAlwaysTick())
+				// Only skip distant Pawn ticks. Never skip triggers, pickups or
+				// spawners (even if they derive from Pawn, e.g. FlyingSpawner).
+				// Player pawns are already excluded above.
+				if (farAway && a->IsA("Pawn") && !a->bAlwaysTick() && !isGameplayCritical)
 				{
 					// Mark as processed this frame so it is not ticked later,
 					// but keep the actor in the level so it stays visible.
