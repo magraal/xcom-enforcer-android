@@ -62,6 +62,8 @@ extern bool GLogCollisionBlocks;
 #include "Utils/Convert.h"
 #include "Utils/UTF8Reader.h"
 #include <chrono>
+#include <thread>
+#include <cstdlib>
 #include <set>
 
 Engine* engine = nullptr;
@@ -179,6 +181,9 @@ void Engine::Run()
 
 	while (!quit)
 	{
+#ifdef __ANDROID__
+		const auto frameStart = std::chrono::steady_clock::now();
+#endif
 		// Main game loop should consist of these 4 steps:
 		// Tick everything
 		// Render the scene
@@ -371,6 +376,20 @@ void Engine::Run()
 				LoginPlayer();
 			}
 		}
+#ifdef __ANDROID__
+		{
+			const char* fpsEnv = std::getenv("SE_TARGET_FPS");
+			int targetFps = fpsEnv ? std::atoi(fpsEnv) : 0;
+			if (targetFps > 0)
+			{
+				const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+					std::chrono::steady_clock::now() - frameStart).count();
+				const long targetUs = 1000000L / targetFps;
+				if (elapsed < targetUs)
+					std::this_thread::sleep_for(std::chrono::microseconds(targetUs - elapsed));
+			}
+		}
+#endif
 	}
 
 	LogMessage("Shutting down...");

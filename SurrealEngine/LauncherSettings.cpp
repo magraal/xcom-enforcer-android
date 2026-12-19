@@ -1,6 +1,7 @@
 
 #include "Precomp.h"
 #include "LauncherSettings.h"
+#include <cstdlib>
 #include "Utils/JsonValue.h"
 #include "Utils/File.h"
 
@@ -100,9 +101,19 @@ LauncherSettings::LauncherSettings()
 	}
 
 #ifdef __ANDROID__
-	// Force the mobile path even if an old settings file says otherwise.
-	RenderDevice.Type = RenderDeviceType::OpenGL;
-	RenderDevice.UseVSync = false;
+	// Use the renderer chosen in the Android launcher (env SE_RENDERER).
+	// Fall back to OpenGL ES when unset or unsupported.
+	const char* rend = std::getenv("SE_RENDERER");
+	if (rend && std::string(rend) == "Vulkan")
+		RenderDevice.Type = RenderDeviceType::Vulkan;
+	else
+		RenderDevice.Type = RenderDeviceType::OpenGL;
+
+	const char* fps = std::getenv("SE_TARGET_FPS");
+	int targetFps = fps ? std::atoi(fps) : 60;
+	// Turn vsync on for a fixed 30/60 cap; leave it off for uncapped.
+	RenderDevice.UseVSync = (targetFps == 30 || targetFps == 60);
+
 	RenderDevice.Antialias = AntialiasMode::Off;
 	RenderDevice.Bloom = false;
 	RenderDevice.Hdr = false;

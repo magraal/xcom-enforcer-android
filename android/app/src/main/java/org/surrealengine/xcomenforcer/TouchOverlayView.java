@@ -95,7 +95,7 @@ public class TouchOverlayView extends View {
 
     private void refreshMenuState() {
         try {
-            boolean nowOpen = MainActivity.nativeIsMenuOpen();
+            boolean nowOpen = GameActivity.nativeIsMenuOpen();
             if (nowOpen != menuOpen) {
                 menuOpen = nowOpen;
                 if (menuOpen)

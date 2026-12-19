@@ -13,16 +13,31 @@
 #include <string>
 #include <filesystem>
 
-// Root folder of the game data, given by MainActivity through JNI.
+// Root folder of the game data, given by GameActivity through JNI.
 static std::string androidGameFolder;
+
+// Render device and target FPS chosen in the Android launcher. These are
+// applied before the engine starts so the matching device is used.
+static std::string androidRenderer = "OpenGL";
+static int androidTargetFps = 60;
 
 std::string GetAndroidGameFolder()
 {
 	return androidGameFolder;
 }
 
+std::string GetAndroidRenderer()
+{
+	return androidRenderer;
+}
+
+int GetAndroidTargetFps()
+{
+	return androidTargetFps;
+}
+
 extern "C" JNIEXPORT void JNICALL
-Java_org_surrealengine_xcomenforcer_MainActivity_nativeSetGameFolder(JNIEnv* env, jclass, jstring path)
+Java_org_surrealengine_xcomenforcer_GameActivity_nativeSetGameFolder(JNIEnv* env, jclass, jstring path)
 {
 	androidGameFolder.clear();
 	if (!path)
@@ -36,11 +51,34 @@ Java_org_surrealengine_xcomenforcer_MainActivity_nativeSetGameFolder(JNIEnv* env
 	}
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_org_surrealengine_xcomenforcer_GameActivity_nativeSetRenderer(JNIEnv* env, jclass, jstring renderer)
+{
+	androidRenderer = "OpenGL";
+	if (!renderer)
+		return;
+	const char* chars = env->GetStringUTFChars(renderer, nullptr);
+	if (chars)
+	{
+		androidRenderer = chars;
+		env->ReleaseStringUTFChars(renderer, chars);
+	}
+	setenv("SE_RENDERER", androidRenderer.c_str(), 1);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_surrealengine_xcomenforcer_GameActivity_nativeSetTargetFps(JNIEnv*, jclass, jint fps)
+{
+	androidTargetFps = (fps > 0) ? (int)fps : 60;
+	std::string text = std::to_string(androidTargetFps);
+	setenv("SE_TARGET_FPS", text.c_str(), 1);
+}
+
 // Returns the last error lines and the last engine log lines as plain text.
-// MainActivity shows this text in the DATA dialog, so the user can read the
+// GameActivity shows this text in the DATA dialog, so the user can read the
 // exact missing file path on the phone and save it to a file.
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_surrealengine_xcomenforcer_MainActivity_nativeGetRecentLog(JNIEnv* env, jclass, jint maxLines)
+Java_org_surrealengine_xcomenforcer_GameActivity_nativeGetRecentLog(JNIEnv* env, jclass, jint maxLines)
 {
 	int wanted = maxLines > 0 ? (int)maxLines : 120;
 
@@ -107,13 +145,13 @@ void UpdateAndroidMenuState()
 // (JUMP, DUCK, FIRE) while the player is in a menu, and to let touches
 // reach the menu buttons.
 extern "C" JNIEXPORT jboolean JNICALL
-Java_org_surrealengine_xcomenforcer_MainActivity_nativeIsMenuOpen(JNIEnv*, jclass)
+Java_org_surrealengine_xcomenforcer_GameActivity_nativeIsMenuOpen(JNIEnv*, jclass)
 {
 	return androidMenuOpen.load() ? JNI_TRUE : JNI_FALSE;
 }
 
 // SDLActivity starts this function on its own thread. The arguments come from
-// MainActivity.getArguments(): the path of the game folder.
+// GameActivity.getArguments(): the path of the game folder.
 extern "C" int SDL_main(int argc, char** argv)
 {
 	Array<std::string> args;
@@ -130,7 +168,7 @@ extern "C" int SDL_main(int argc, char** argv)
 	}
 
 	// The engine keeps its settings and logs in ~/.config. Android apps have no
-	// home folder. MainActivity already sets HOME to the app folder; this is only
+	// home folder. GameActivity already sets HOME to the app folder; this is only
 	// a fallback for other entry points.
 	if (!getenv("HOME") && !args.empty())
 	{

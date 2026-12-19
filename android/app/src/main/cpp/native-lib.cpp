@@ -21,7 +21,7 @@ static std::string BuildStatus()
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_org_surrealengine_xcomenforcer_MainActivity_getStatus(JNIEnv* env, jclass)
+Java_org_surrealengine_xcomenforcer_GameActivity_getStatus(JNIEnv* env, jclass)
 {
 	std::string text = BuildStatus();
 	__android_log_print(ANDROID_LOG_INFO, LOG_TAG, "%s", text.c_str());

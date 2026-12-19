@@ -69,10 +69,10 @@ import java.util.Locale;
  * - LOG shows the same error text in a scrollable view.
  * - SELECT FOLDER opens the folder picker of Android.
  */
-public class MainActivity extends SDLActivity {
+public class GameActivity extends SDLActivity {
 
     private static final String TAG = "XComEnforcer";
-    private static MainActivity sInstance;
+    private static GameActivity sInstance;
 
     private static final String PREFS = "enforcer";
     private static final String KEY_GAME_DIR = "gameDir";
@@ -98,9 +98,6 @@ public class MainActivity extends SDLActivity {
     // The log text that the Save log button writes to a file.
     private String pendingLogToSave = "";
 
-    // The launcher overlay shown before the game starts. It lets the user
-    // pick a game folder or start the game.
-    private View launcherOverlay;
 
     /**
      * Copies SurrealEngine.pk3 from the APK assets to the app files folder.
@@ -144,6 +141,23 @@ public class MainActivity extends SDLActivity {
         SDLActivity.nativeSetenv("HOME", getFilesDir().getAbsolutePath());
         unpackWidgetResources();
 
+        // Launcher passes the chosen folder and settings through Intent extras.
+        // Save them so the engine and future launches use them.
+        Intent launchIntent = getIntent();
+        if (launchIntent != null) {
+            String extraDir = launchIntent.getStringExtra("gameDataPath");
+            if (extraDir != null && !extraDir.isEmpty()) {
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putString(KEY_GAME_DIR, extraDir).apply();
+            }
+            String renderer = launchIntent.getStringExtra("renderer");
+            if (renderer != null && !renderer.isEmpty()) {
+                try { nativeSetRenderer(renderer); } catch (Throwable ignored) {}
+            }
+            int fps = launchIntent.getIntExtra("targetFps", 60);
+            try { nativeSetTargetFps(fps); } catch (Throwable ignored) {}
+        }
+
         String dir = getGameDir(this);
 
         // Give the native engine the root folder before it loads Core.u,
@@ -161,6 +175,12 @@ public class MainActivity extends SDLActivity {
     /** Sets the game root folder in the native engine. */
     private static native void nativeSetGameFolder(String path);
 
+    /** Sets the render device the native engine should use (Vulkan/OpenGL). */
+    private static native void nativeSetRenderer(String renderer);
+
+    /** Sets the target frame rate the native engine should pace to. */
+    private static native void nativeSetTargetFps(int fps);
+
     @Override
     protected void onCreate(android.os.Bundle savedInstanceState) {
         holdGameStart = needsFolderPermission() || !hasGameData(getGameDir(this));
@@ -177,7 +197,6 @@ public class MainActivity extends SDLActivity {
         requestLegacyStoragePermission();
         addTouchButtons();
         addTouchOverlay();
-        addLauncherOverlay();
         showFolderProblemAtStart();
     }
 
@@ -409,7 +428,7 @@ public class MainActivity extends SDLActivity {
     }
 
     /** Names of the required sub folders that are not in the folder. */
-    static List<String> missingSubfolders(String dir) {
+    public static List<String> missingSubfolders(String dir) {
         List<String> missing = new ArrayList<>();
         File root = new File(dir);
         for (String name : REQUIRED_SUBFOLDERS) {
@@ -419,10 +438,28 @@ public class MainActivity extends SDLActivity {
         return missing;
     }
 
-    /** The engine needs at least System and Maps to start. */
-    private static boolean hasGameData(String dir) {
+    /** The engine needs at least System, Maps and Enforcer.u to start. */
+    public static boolean hasGameData(String dir) {
         File root = new File(dir);
-        return findSubfolder(root, "System") != null && findSubfolder(root, "Maps") != null;
+        File system = findSubfolder(root, "System");
+        File maps = findSubfolder(root, "Maps");
+        if (system == null || maps == null)
+            return false;
+        return containsFile(system, "Enforcer.u");
+    }
+
+    /** True when a file with the given name exists in the folder (any case). */
+    public static boolean containsFile(File folder, String name) {
+        if (folder == null || !folder.isDirectory())
+            return false;
+        File[] entries = folder.listFiles();
+        if (entries == null)
+            return false;
+        for (File entry : entries) {
+            if (entry.isFile() && entry.getName().equalsIgnoreCase(name))
+                return true;
+        }
+        return false;
     }
 
     private static String join(List<String> list) {
@@ -484,68 +521,6 @@ public class MainActivity extends SDLActivity {
      * start the game. Start removes the overlay so the game below can be
      * used.
      */
-    private void addLauncherOverlay() {
-        if (mLayout == null)
-            return;
-        if (needsFolderPermission() || !hasGameData(getGameDir(this)))
-            return;
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(Color.rgb(0, 40, 110));
-        root.setAlpha(0.95f);
-
-        TextView title = new TextView(this);
-        title.setText("X-COM: ENFORCER");
-        title.setTextSize(30);
-        title.setTextColor(Color.WHITE);
-        title.setGravity(Gravity.CENTER);
-        title.setPadding(0, 0, 0, 8);
-        root.addView(title);
-
-        TextView subtitle = new TextView(this);
-        subtitle.setText("Launcher");
-        subtitle.setTextSize(16);
-        subtitle.setTextColor(Color.rgb(180, 200, 255));
-        subtitle.setGravity(Gravity.CENTER);
-        subtitle.setPadding(0, 0, 40, 40);
-        root.addView(subtitle);
-
-        Button start = new Button(this);
-        start.setText("Start Game");
-        start.setTextSize(18);
-        start.setTextColor(Color.WHITE);
-        start.setBackgroundColor(Color.rgb(0, 90, 200));
-        int pad = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 16,
-            getResources().getDisplayMetrics());
-        start.setPadding(pad * 2, pad, pad * 2, pad);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sp.setMargins(0, 0, 0, pad);
-        start.setLayoutParams(sp);
-        start.setOnClickListener(v -> {
-            if (launcherOverlay != null && launcherOverlay.getParent() != null)
-                ((ViewGroup) launcherOverlay.getParent()).removeView(launcherOverlay);
-            launcherOverlay = null;
-        });
-        root.addView(start);
-
-        Button folder = new Button(this);
-        folder.setText("Pick Folder");
-        folder.setTextSize(16);
-        folder.setTextColor(Color.WHITE);
-        folder.setBackgroundColor(Color.rgb(0, 60, 140));
-        folder.setPadding(pad * 2, pad, pad * 2, pad);
-        folder.setOnClickListener(v -> selectEnforcerFolder());
-        root.addView(folder);
-
-        RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        mLayout.addView(root, params);
-        launcherOverlay = root;
-    }
-
     private Button makeButton(String text) {
         Button button = new Button(this);
         button.setText(text);
@@ -917,7 +892,7 @@ public class MainActivity extends SDLActivity {
 
     /** Restarts the app so the engine starts again on the new folder. */
     private void restartApp() {
-        Intent intent = new Intent(this, MainActivity.class);
+        Intent intent = new Intent(this, GameActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
         PendingIntent pending = PendingIntent.getActivity(this, 0, intent,
             PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);
