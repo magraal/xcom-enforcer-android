@@ -156,6 +156,11 @@ public class GameActivity extends SDLActivity {
             }
             int fps = launchIntent.getIntExtra("targetFps", 60);
             try { nativeSetTargetFps(fps); } catch (Throwable ignored) {}
+            boolean optimize = launchIntent.getBooleanExtra("optimize", true);
+            try { nativeSetOptimize(optimize); } catch (Throwable ignored) {}
+        } else {
+            boolean prefOpt = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("optimize", true);
+            try { nativeSetOptimize(prefOpt); } catch (Throwable ignored) {}
         }
 
         String dir = getGameDir(this);
@@ -180,6 +185,9 @@ public class GameActivity extends SDLActivity {
 
     /** Sets the target frame rate the native engine should pace to. */
     private static native void nativeSetTargetFps(int fps);
+
+    /** Turns actor optimization on or off. */
+    private static native void nativeSetOptimize(boolean value);
 
     @Override
     protected void onCreate(android.os.Bundle savedInstanceState) {

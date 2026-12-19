@@ -71,7 +71,24 @@ void NEnforcerPlayer::GetZone(UObject* Self, const vec3& InVector, UObject*& Ret
 void NEnforcerPlayer::SetActorFreeze(UObject* Self, UObject* InActor, bool Freeze)
 {
 	// Stop or resume an actor. The script freezes actors for cutscenes and
-	// death animations; that is still missing here, so do nothing for now.
+	// death animations. Freeze by putting the actor into stasis and stopping
+	// its movement/physics so it cannot wander during the cutscene.
+	auto actor = UObject::TryCast<UActor>(InActor);
+	if (!actor)
+		return;
+
+	if (Freeze)
+	{
+		actor->bStasis() = true;
+		actor->bForceStasis() = true;
+		actor->Velocity() = vec3(0.0f);
+		actor->Acceleration() = vec3(0.0f);
+	}
+	else
+	{
+		actor->bStasis() = false;
+		actor->bForceStasis() = false;
+	}
 }
 
 void NEnforcerPlayer::SetupEnhancements(UObject* Self)

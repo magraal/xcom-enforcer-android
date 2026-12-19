@@ -40,6 +40,7 @@ public class LauncherActivity extends Activity {
     private static final String KEY_GAME_DIR = "gameDir";
     private static final String KEY_RENDERER = "renderer"; // "Vulkan" or "OpenGL"
     private static final String KEY_FPS = "targetFps";    // 30 or 60
+    private static final String KEY_OPTIMIZE = "optimize"; // actor tick optimization
 
     private static final int REQUEST_PICK_FOLDER = 2001;
     private static final int REQUEST_STORAGE_PERMISSION = 2002;
@@ -51,10 +52,13 @@ public class LauncherActivity extends Activity {
     private Button glButton;
     private Button fps30Button;
     private Button fps60Button;
+    private Button optimizeOnButton;
+    private Button optimizeOffButton;
 
     private String gameDir;
     private String renderer = "OpenGL";
     private int targetFps = 60;
+    private boolean optimize = true;
 
     private boolean vulkanSupported = false;
 
@@ -78,6 +82,7 @@ public class LauncherActivity extends Activity {
         gameDir = prefs.getString(KEY_GAME_DIR, GameActivity.defaultGameDir(this));
         renderer = prefs.getString(KEY_RENDERER, "OpenGL");
         targetFps = prefs.getInt(KEY_FPS, 60);
+        optimize = prefs.getBoolean(KEY_OPTIMIZE, true);
 
         vulkanSupported = isVulkanSupported();
         if (!vulkanSupported && "Vulkan".equals(renderer)) {
@@ -217,6 +222,29 @@ public class LauncherActivity extends Activity {
         fpsRow.addView(fps60Button);
         root.addView(fpsRow);
 
+        // Optimization section
+        TextView optimizeLabel = new TextView(this);
+        optimizeLabel.setText("Actor optimization");
+        optimizeLabel.setTextSize(14);
+        optimizeLabel.setTextColor(Color.WHITE);
+        optimizeLabel.setPadding(0, dp(16), 0, dp(4));
+        root.addView(optimizeLabel);
+
+        LinearLayout optimizeRow = new LinearLayout(this);
+        optimizeRow.setOrientation(LinearLayout.HORIZONTAL);
+        optimizeRow.setGravity(Gravity.CENTER);
+        optimizeOnButton = new Button(this);
+        optimizeOnButton.setText("On");
+        optimizeOnButton.setOnClickListener(v -> setOptimize(true));
+        styleButton(optimizeOnButton, Color.rgb(0, 90, 200));
+        optimizeRow.addView(optimizeOnButton);
+        optimizeOffButton = new Button(this);
+        optimizeOffButton.setText("Off");
+        optimizeOffButton.setOnClickListener(v -> setOptimize(false));
+        styleButton(optimizeOffButton, Color.rgb(0, 90, 200));
+        optimizeRow.addView(optimizeOffButton);
+        root.addView(optimizeRow);
+
         // PLAY
         playButton = new Button(this);
         playButton.setText("PLAY");
@@ -236,6 +264,7 @@ public class LauncherActivity extends Activity {
 
         updateRendererButtons();
         updateFpsButtons();
+        updateOptimizeButtons();
     }
 
     private void styleButton(Button b, int color) {
@@ -349,6 +378,7 @@ public class LauncherActivity extends Activity {
             .putString(KEY_GAME_DIR, gameDir)
             .putString(KEY_RENDERER, renderer)
             .putInt(KEY_FPS, targetFps)
+            .putBoolean(KEY_OPTIMIZE, optimize)
             .apply();
     }
 
@@ -363,6 +393,19 @@ public class LauncherActivity extends Activity {
         fps30Button.setBackgroundColor(targetFps == 30
             ? Color.rgb(0, 160, 80) : Color.rgb(0, 90, 200));
         fps60Button.setBackgroundColor(targetFps == 60
+            ? Color.rgb(0, 160, 80) : Color.rgb(0, 90, 200));
+    }
+
+    private void setOptimize(boolean value) {
+        optimize = value;
+        savePrefs();
+        updateOptimizeButtons();
+    }
+
+    private void updateOptimizeButtons() {
+        optimizeOnButton.setBackgroundColor(optimize
+            ? Color.rgb(0, 160, 80) : Color.rgb(0, 90, 200));
+        optimizeOffButton.setBackgroundColor(!optimize
             ? Color.rgb(0, 160, 80) : Color.rgb(0, 90, 200));
     }
 
@@ -407,6 +450,7 @@ public class LauncherActivity extends Activity {
         intent.putExtra("gameDataPath", gameDir);
         intent.putExtra("renderer", renderer);
         intent.putExtra("targetFps", targetFps);
+        intent.putExtra("optimize", optimize);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         startActivity(intent);
         finish();

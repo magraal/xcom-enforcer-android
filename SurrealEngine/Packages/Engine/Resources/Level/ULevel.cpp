@@ -5,7 +5,10 @@
 #include "Packages/Engine/Actors/Pawn/UPlayerPawn.h"
 #include "Packages/Engine/Actors/NavigationPoint/UNavigationPoint.h"
 #include "Packages/Engine/Resources/Level/UModel.h"
+#include "Packages/Engine/UViewport.h"
 #include "Engine.h"
+#include <cstdlib>
+#include <string>
 #include "VM/ScriptCall.h"
 #include "Packages/Core/UClass.h"
 #include <sstream>
@@ -181,8 +184,38 @@ void ULevel::TickActor(float elapsed, UActor* actor)
 	}
 }
 
+static bool OptimizeEnabled()
+{
+	static int cached = -1;
+	if (cached == -1)
+	{
+		const char* v = std::getenv("SE_OPTIMIZE");
+		if (v == nullptr)
+			cached = 1; // on by default
+		else
+		{
+			std::string s(v);
+			cached = (s == "0" || s == "false" || s == "False" || s == "off" || s == "Off") ? 0 : 1;
+		}
+	}
+	return cached == 1;
+}
+
 void ULevel::Tick(float elapsed, bool gamePaused)
 {
+	const bool optimize = OptimizeEnabled();
+	vec3 playerLoc(0.0f, 0.0f, 0.0f);
+	bool hasPlayer = false;
+	UActor* playerActor = nullptr;
+	if (engine && engine->viewport && engine->viewport->Actor())
+	{
+		playerActor = engine->viewport->Actor();
+		playerLoc = playerActor->Location();
+		hasPlayer = true;
+	}
+	const float OPT_DIST = 3000.0f;
+	const float OPT_DIST2 = OPT_DIST * OPT_DIST;
+
 	if (gamePaused)
 	{
 		for (size_t i = 0; i < Actors.size(); i++)
@@ -205,8 +238,32 @@ void ULevel::Tick(float elapsed, bool gamePaused)
 	{
 		for (size_t i = 0; i < Actors.size(); i++)
 		{
-			if (Actors[i])
-				TickActor(elapsed, Actors[i]);
+			UActor* a = Actors[i];
+			if (!a)
+				continue;
+
+			// Optimization: keep distant monsters in the level (so they do not
+			// disappear) but skip their per-frame tick. Killed/carcass actors
+			// far from the player are destroyed to free their cache.
+			if (optimize && hasPlayer && a != playerActor)
+			{
+				const float d2 = dist_squared(a->Location(), playerLoc);
+				const bool farAway = d2 > OPT_DIST2;
+				if (farAway && (a->IsA("Carcass") || a->IsA("Gib") || a->IsA("CarcassFragment")))
+				{
+					a->Destroy();
+					continue;
+				}
+				if (farAway && a->IsA("Pawn") && !a->bAlwaysTick())
+				{
+					// Mark as processed this frame so it is not ticked later,
+					// but keep the actor in the level so it stays visible.
+					a->bTicked() = ticked;
+					continue;
+				}
+			}
+
+			TickActor(elapsed, a);
 		}
 	}
 
@@ -214,7 +271,7 @@ void ULevel::Tick(float elapsed, bool gamePaused)
 	newActorList.reserve(Actors.size());
 	for (UActor* actor : Actors)
 	{
-		if (actor)
+		if (actor && !actor->bDeleteMe())
 		{
 			actor->Index = (int)newActorList.size();
 			newActorList.push_back(actor);

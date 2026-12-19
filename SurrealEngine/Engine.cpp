@@ -233,8 +233,10 @@ void Engine::Run()
 			// On phones, drop detail when the frame time is long so a slow
 			// frame does not stay slow. The real frame time decides.
 			bool lowFps = realTimeElapsed > 0.033f;
-			LevelInfo->bDropDetail() = lowFps;
-			LevelInfo->bAggressiveLOD() = lowFps;
+			const char* optEnv = std::getenv("SE_OPTIMIZE");
+			bool optimize = (optEnv == nullptr) || (std::string(optEnv) != "0" && std::string(optEnv) != "false");
+			LevelInfo->bDropDetail() = lowFps || optimize;
+			LevelInfo->bAggressiveLOD() = lowFps || optimize;
 #else
 			LevelInfo->bDropDetail() = false;
 			LevelInfo->bAggressiveLOD() = false;
@@ -258,19 +260,34 @@ void Engine::Run()
 
 		// To do: improve CallEvent so parameter passing isn't this painful
 		UFunction* funcPlayerCalcView = viewport->Actor() ? FindEventFunction(viewport->Actor(), "PlayerCalcView") : nullptr;
+		// During cutscenes the player pawn may have its ViewTarget set to a
+		// CutSceneCamera or other actor. Start from that actor so the camera
+		// defaults to the intended subject instead of the player/wall.
+		UActor* cameraSource = viewport->Actor();
+		if (auto playerPawn = UObject::TryCast<UPlayerPawn>(viewport->Actor()))
+		{
+			if (playerPawn->ViewTarget())
+				cameraSource = playerPawn->ViewTarget();
+		}
 		if (funcPlayerCalcView)
 		{
 			vecprop->Struct = UObject::Cast<UStructProperty>(funcPlayerCalcView->Properties[1])->Struct;
 			rotprop->Struct = UObject::Cast<UStructProperty>(funcPlayerCalcView->Properties[2])->Struct;
-			CameraActor = viewport->Actor();
-			CameraLocation = viewport->Actor()->Location();
-			CameraRotation = viewport->Actor()->Rotation();
-			CameraFovAngle = viewport->Actor()->FovAngle();
+			CameraActor = cameraSource ? cameraSource : viewport->Actor();
+			CameraLocation = CameraActor ? CameraActor->Location() : vec3(0.0f);
+			CameraRotation = CameraActor ? CameraActor->Rotation() : Rotator(0, 0, 0);
+			CameraFovAngle = (CameraActor && CameraActor->IsA("Pawn")) ? UObject::Cast<UPawn>(CameraActor)->FovAngle() : (viewport->Actor() ? viewport->Actor()->FovAngle() : CameraFovAngle);
 			CallEvent(viewport->Actor(), EventName::PlayerCalcView, {
 				ExpressionValue::Variable(&CameraActor, objprop),
 				ExpressionValue::Variable(&CameraLocation, vecprop),
 				ExpressionValue::Variable(&CameraRotation, rotprop)
 				});
+			if (!CameraActor)
+			{
+				CameraActor = cameraSource ? cameraSource : viewport->Actor();
+				CameraLocation = CameraActor->Location();
+				CameraRotation = CameraActor->Rotation();
+			}
 		}
 
 		UpdateAudio();

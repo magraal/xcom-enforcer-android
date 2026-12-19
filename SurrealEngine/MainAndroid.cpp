@@ -20,6 +20,7 @@ static std::string androidGameFolder;
 // applied before the engine starts so the matching device is used.
 static std::string androidRenderer = "OpenGL";
 static int androidTargetFps = 60;
+static bool androidOptimize = true;
 
 std::string GetAndroidGameFolder()
 {
@@ -72,6 +73,13 @@ Java_org_surrealengine_xcomenforcer_GameActivity_nativeSetTargetFps(JNIEnv*, jcl
 	androidTargetFps = (fps > 0) ? (int)fps : 60;
 	std::string text = std::to_string(androidTargetFps);
 	setenv("SE_TARGET_FPS", text.c_str(), 1);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_surrealengine_xcomenforcer_GameActivity_nativeSetOptimize(JNIEnv*, jclass, jboolean value)
+{
+	androidOptimize = (value == JNI_TRUE);
+	setenv("SE_OPTIMIZE", androidOptimize ? "1" : "0", 1);
 }
 
 // Returns the last error lines and the last engine log lines as plain text.

@@ -98,6 +98,17 @@ void NCanvas::DrawText(UObject* Self, const std::string& Text, std::optional<boo
 
 	bool newline = CR ? *CR : true;
 
+	if (!font)
+	{
+		LogMessage("Canvas.DrawText: font is null, text skipped: " + Text);
+		return;
+	}
+
+	// A zero alpha DrawColor makes the text invisible. Some UnrealScript
+	// paths set only the RGB channels, so default a zero alpha to opaque.
+	if (color.A == 0)
+		color.A = 255;
+
 	if (style != 0)
 	{
 		uint32_t renderflags = PF_NoSmooth | PF_Masked;
@@ -135,7 +146,16 @@ void NCanvas::DrawTextClipped(UObject* Self, const std::string& Text, std::optio
 	bool center = SelfCanvas->bCenter();
 
 	bool checkHotKey = bCheckHotKey && *bCheckHotKey;
-	
+
+	if (!font)
+	{
+		LogMessage("Canvas.DrawTextClipped: font is null, text skipped: " + Text);
+		return;
+	}
+
+	if (color.A == 0)
+		color.A = 255;
+
 	if (style != 0)
 	{
 		uint32_t renderflags = PF_NoSmooth | PF_Masked;
