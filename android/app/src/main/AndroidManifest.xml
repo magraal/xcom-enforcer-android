@@ -15,6 +15,12 @@
 
     <uses-feature android:name="android.hardware.opengles" android:required="true" />
 
+    <!-- LAN multiplayer over Wi-Fi. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+
     <application
         android:label="X-COM: Enforcer"
         android:theme="@android:style/Theme.NoTitleBar.Fullscreen"

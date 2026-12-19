@@ -637,6 +637,7 @@ InputKey SDL2DisplayWindow::GetMouseButtonKey(const SDL_MouseButtonEvent& event)
 
 void SDL2DisplayWindow::OnMouseButtonUp(const SDL_MouseButtonEvent& event)
 {
+	if (!WindowHost || !Handle.window) return;
 	InputKey key = GetMouseButtonKey(event);
 	if (key != InputKey::None)
 	{
@@ -646,6 +647,7 @@ void SDL2DisplayWindow::OnMouseButtonUp(const SDL_MouseButtonEvent& event)
 
 void SDL2DisplayWindow::OnMouseButtonDown(const SDL_MouseButtonEvent& event)
 {
+	if (!WindowHost || !Handle.window) return;
 	InputKey key = GetMouseButtonKey(event);
 	if (key != InputKey::None)
 	{
@@ -655,6 +657,7 @@ void SDL2DisplayWindow::OnMouseButtonDown(const SDL_MouseButtonEvent& event)
 
 void SDL2DisplayWindow::OnMouseWheel(const SDL_MouseWheelEvent& event)
 {
+	if (!WindowHost || !Handle.window) return;
 	int x = 0, y = 0;
 	SDL_GetMouseState(&x, &y);
 	double uiscale = GetDpiScale();
@@ -668,6 +671,7 @@ void SDL2DisplayWindow::OnMouseWheel(const SDL_MouseWheelEvent& event)
 
 void SDL2DisplayWindow::OnMouseMotion(const SDL_MouseMotionEvent& event)
 {
+	if (!WindowHost || !Handle.window) return;
 	if (CursorLocked)
 	{
 		WindowHost->OnWindowRawMouseMove(event.xrel, event.yrel);

@@ -1856,11 +1856,16 @@ void Engine::OnWindowMouseMove(const Point& pos)
 	if (playingAvi)
 		return;
 
+	if (!engine || !window)
+		return;
+
 	if (engine->dxRootWindow && engine->dxRootWindow->OnWindowMouseMove(pos))
 		return;
 
 	if (engine->LaunchInfo.ue1Version > 219)
 	{
+		if (!viewport)
+			return;
 		viewport->WindowsMouseX() = (float)(pos.x * window->GetDpiScale());
 		viewport->WindowsMouseY() = (float)(pos.y * window->GetDpiScale());
 
@@ -1893,6 +1898,9 @@ void Engine::OnWindowMouseDown(const Point& pos, EInputKey key)
 	if (playingAvi)
 		return;
 
+	if (!engine || !window)
+		return;
+
 	if (engine->dxRootWindow && engine->dxRootWindow->OnWindowMouseDown(pos, key))
 	{
 		ReleaseAllInput();
@@ -1904,6 +1912,9 @@ void Engine::OnWindowMouseDown(const Point& pos, EInputKey key)
 
 void Engine::OnWindowMouseDoubleclick(const Point& pos, EInputKey key)
 {
+	if (!engine || !window)
+		return;
+
 	if (engine->dxRootWindow && engine->dxRootWindow->OnWindowMouseDoubleclick(pos, key))
 	{
 		ReleaseAllInput();
@@ -1921,6 +1932,9 @@ void Engine::OnWindowMouseUp(const Point& pos, EInputKey key)
 	if (playingAvi)
 		return;
 
+	if (!engine || !window)
+		return;
+
 	if (engine->dxRootWindow && engine->dxRootWindow->OnWindowMouseUp(pos, key))
 	{
 		ReleaseAllInput();
@@ -1933,6 +1947,9 @@ void Engine::OnWindowMouseUp(const Point& pos, EInputKey key)
 void Engine::OnWindowMouseWheel(const Point& pos, EInputKey key)
 {
 	if (playingAvi)
+		return;
+
+	if (!engine || !window)
 		return;
 
 	if (engine->dxRootWindow && engine->dxRootWindow->OnWindowMouseWheel(pos, key))
