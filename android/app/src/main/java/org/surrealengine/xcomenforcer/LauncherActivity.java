@@ -518,15 +518,25 @@ public class LauncherActivity extends Activity {
 
     private void applyMultiplayer() {
         try {
-            masterAddr = masterAddrEdit.getText().toString().trim();
-            if (masterAddr.isEmpty()) masterAddr = "master.333networks.com";
-            masterTcp = Integer.parseInt(masterTcpEdit.getText().toString().trim());
-        } catch (Exception ignored) { masterTcp = 28900; }
+            if (masterAddrEdit != null) {
+                masterAddr = masterAddrEdit.getText().toString().trim();
+            }
+            if (masterAddr == null || masterAddr.isEmpty()) masterAddr = "master.333networks.com";
+            if (masterTcpEdit != null) {
+                try { masterTcp = Integer.parseInt(masterTcpEdit.getText().toString().trim()); } catch (Exception ignored) { }
+            }
+        } catch (Exception ignored) { }
         try {
-            udpUplink = Integer.parseInt(udpUplinkEdit.getText().toString().trim());
-        } catch (Exception ignored) { udpUplink = 27900; }
-        gameName = gameNameEdit.getText().toString().trim();
-        if (gameName.isEmpty()) gameName = "xcomenforcer";
+            if (udpUplinkEdit != null) {
+                try { udpUplink = Integer.parseInt(udpUplinkEdit.getText().toString().trim()); } catch (Exception ignored) { }
+            }
+        } catch (Exception ignored) { }
+        if (gameNameEdit != null) {
+            gameName = gameNameEdit.getText().toString().trim();
+        }
+        if (gameName == null || gameName.isEmpty()) gameName = "xcomenforcer";
+        if (masterTcp <= 0 || masterTcp > 65535) masterTcp = 28900;
+        if (udpUplink <= 0 || udpUplink > 65535) udpUplink = 27900;
         savePrefs();
         Toast.makeText(this, "Multiplayer settings saved.", Toast.LENGTH_SHORT).show();
     }
@@ -605,6 +615,10 @@ public class LauncherActivity extends Activity {
     }
 
     private void hostLanGame() {
+        if (gameDir == null || gameDir.trim().isEmpty()) {
+            Toast.makeText(this, "Pick a valid game data folder first.", Toast.LENGTH_LONG).show();
+            return;
+        }
         // Pick a map from the Maps folder.
         File mapsDir = GameActivity.findSubfolder(new File(gameDir), "Maps");
         final String[] maps;
@@ -653,43 +667,75 @@ public class LauncherActivity extends Activity {
         return dot > 0 ? name.substring(0, dot) : name;
     }
 
+    private volatile boolean scanCancelled = false;
+
     private void scanLanGames() {
+        if (lanStatusText == null) return;
         lanStatusText.setText("LAN status: scanning...");
         acquireMulticastLock();
+        scanCancelled = false;
         new Thread(() -> {
             java.util.ArrayList<String> found = new java.util.ArrayList<>();
             DatagramSocket sock = null;
             try {
-                sock = new DatagramSocket(7778);
+                // Try to bind the well-known discovery port; fall back to an
+                // ephemeral port if it is already in use.
+                try {
+                    sock = new DatagramSocket(null);
+                    sock.setReuseAddress(true);
+                    sock.bind(new java.net.InetSocketAddress(7778));
+                } catch (Exception e) {
+                    if (sock != null) try { sock.close(); } catch (Exception ignored) {}
+                    sock = new DatagramSocket(0);
+                }
                 sock.setBroadcast(true);
-                sock.setSoTimeout(3000);
+                sock.setSoTimeout(1000);
+                // Send a discovery probe so hosts that listen can reply.
+                try {
+                    byte[] probe = "XCOMENFORCER_DISCOVER".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    DatagramPacket outP = new DatagramPacket(probe, probe.length,
+                            java.net.InetAddress.getByName("255.255.255.255"), 7778);
+                    sock.send(outP);
+                } catch (Exception ignored) { }
                 byte[] buf = new byte[512];
                 long end = System.currentTimeMillis() + 3000;
-                while (System.currentTimeMillis() < end) {
+                while (!scanCancelled && System.currentTimeMillis() < end) {
                     try {
                         DatagramPacket p = new DatagramPacket(buf, buf.length);
                         sock.receive(p);
                         String ip = p.getAddress().getHostAddress();
-                        if (!found.contains(ip)) found.add(ip);
-                    } catch (Exception ignored) {
+                        if (ip != null && !found.contains(ip)) found.add(ip);
+                    } catch (java.net.SocketTimeoutException ignored) {
+                        // Expected between packets; keep scanning until end time.
+                    } catch (Exception e) {
                         break;
                     }
                 }
             } catch (Exception e) {
-                final String msg = e.getMessage();
-                runOnUiThread(() -> lanStatusText.setText("LAN status: scan error " + msg));
+                final String msg = (e.getMessage() == null) ? e.toString() : e.getMessage();
+                runOnUiThreadSafe(() -> {
+                    if (lanStatusText != null) lanStatusText.setText("LAN status: scan error " + msg);
+                });
                 return;
             } finally {
                 if (sock != null) try { sock.close(); } catch (Exception ignored) {}
+                releaseMulticastLock();
             }
-            runOnUiThread(() -> {
-                if (found.isEmpty()) {
+            final java.util.ArrayList<String> result = found;
+            runOnUiThreadSafe(() -> {
+                if (lanStatusText == null) return;
+                if (result.isEmpty()) {
                     lanStatusText.setText("LAN status: no games found");
                 } else {
-                    lanStatusText.setText("LAN status: found " + found.size() + " host(s): " + found);
+                    lanStatusText.setText("LAN status: found " + result.size()
+                            + " host(s): " + result);
                 }
             });
         }).start();
+    }
+
+    private void runOnUiThreadSafe(Runnable r) {
+        try { runOnUiThread(r); } catch (Exception ignored) { }
     }
 
     private void joinDirectIp() {
@@ -702,6 +748,10 @@ public class LauncherActivity extends Activity {
     }
 
     private void launchGame(String lanMode, String lanMap, int lanPort, String joinIp) {
+        if (gameDir == null || gameDir.trim().isEmpty()) {
+            Toast.makeText(this, "Pick a valid game data folder first.", Toast.LENGTH_LONG).show();
+            return;
+        }
         applyMultiplayer();
         savePrefs();
         Intent intent = new Intent(this, GameActivity.class);
@@ -751,21 +801,33 @@ public class LauncherActivity extends Activity {
     }
 
     private String getLocalIp() {
+        // Prefer a Wi-Fi interface when one is available.
+        String fallback = null;
         try {
             Enumeration<NetworkInterface> en = NetworkInterface.getNetworkInterfaces();
             while (en.hasMoreElements()) {
                 NetworkInterface ni = en.nextElement();
-                if (ni.isLoopback() || !ni.isUp()) continue;
+                if (ni == null || ni.isLoopback() || !ni.isUp()) continue;
+                String name = ni.getName() == null ? "" : ni.getName().toLowerCase(java.util.Locale.ROOT);
+                boolean isWifi = name.contains("wlan") || name.contains("wifi") || name.contains("eth");
                 Enumeration<InetAddress> addrs = ni.getInetAddresses();
                 while (addrs.hasMoreElements()) {
                     InetAddress a = addrs.nextElement();
                     if (a instanceof Inet4Address && !a.isLoopbackAddress()) {
-                        return a.getHostAddress();
+                        String ip = a.getHostAddress();
+                        if (isWifi) return ip;
+                        if (fallback == null) fallback = ip;
                     }
                 }
             }
         } catch (Exception ignored) { }
-        return "unknown";
+        return (fallback == null) ? "unknown" : fallback;
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        releaseMulticastLock();
     }
 
     @Override

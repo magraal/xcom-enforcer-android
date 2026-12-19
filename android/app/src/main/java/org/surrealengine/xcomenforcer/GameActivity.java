@@ -528,125 +528,137 @@ public class GameActivity extends SDLActivity {
     /** Update the active .ini files with multiplayer/master server settings. */
     public static void updateMultiplayerIni(String gameDir, boolean online,
             String masterAddr, int masterTcp, int udpUplink, String gameName) {
-        if (gameDir == null || gameDir.isEmpty()) return;
-        if (masterAddr == null || masterAddr.isEmpty()) masterAddr = "master.333networks.com";
-        if (gameName == null || gameName.isEmpty()) gameName = "xcomenforcer";
-        if (masterTcp <= 0) masterTcp = 28900;
-        if (udpUplink <= 0) udpUplink = 27900;
+        if (gameDir == null || gameDir.trim().isEmpty()) return;
+        if (masterAddr == null || masterAddr.trim().isEmpty()) masterAddr = "master.333networks.com";
+        else masterAddr = masterAddr.trim();
+        if (gameName == null || gameName.trim().isEmpty()) gameName = "xcomenforcer";
+        else gameName = gameName.trim();
+        if (masterTcp <= 0 || masterTcp > 65535) masterTcp = 28900;
+        if (udpUplink <= 0 || udpUplink > 65535) udpUplink = 27900;
+        // Reject values that could break the ini format.
+        if (masterAddr.contains("\n") || masterAddr.contains("\r") || masterAddr.contains("=")
+                || gameName.contains("\n") || gameName.contains("\r") || gameName.contains("=")) return;
+
+        File system = findSubfolder(new File(gameDir), "System");
+        if (system == null || !system.isDirectory()) return;
 
         String[] iniNames = new String[] { "XCom.ini", "Enforcer.ini", "Default.ini" };
-        File system = findSubfolder(new File(gameDir), "System");
-        if (system == null) return;
         for (String iniName : iniNames) {
-            File iniFile = new File(system, iniName);
-            if (!iniFile.exists() || !iniFile.isFile()) continue;
+            File iniFile = findIniFile(system, iniName);
+            if (iniFile == null || !iniFile.isFile() || !iniFile.canRead()) continue;
             try {
                 String text = readFileText(iniFile);
                 text = applyMultiplayerIni(text, online, masterAddr, masterTcp, udpUplink, gameName);
                 writeFileText(iniFile, text);
             } catch (Throwable ignored) {
+                // Never let one bad file stop the others or the game.
             }
         }
+    }
+
+    /** Find an ini file in a folder, ignoring case. */
+    private static File findIniFile(File folder, String name) {
+        if (folder == null || !folder.isDirectory()) return null;
+        File direct = new File(folder, name);
+        if (direct.isFile()) return direct;
+        File[] entries = folder.listFiles();
+        if (entries != null) {
+            for (File e : entries) {
+                if (e.isFile() && e.getName().equalsIgnoreCase(name)) return e;
+            }
+        }
+        return null;
     }
 
     private static String readFileText(File f) throws Exception {
         java.io.FileInputStream in = new java.io.FileInputStream(f);
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int r;
-        while ((r = in.read(buf)) != -1) out.write(buf, 0, r);
-        in.close();
-        return new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        try {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int r;
+            while ((r = in.read(buf)) != -1) out.write(buf, 0, r);
+            return new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+        } finally {
+            try { in.close(); } catch (Exception ignored) { }
+        }
     }
 
     private static void writeFileText(File f, String text) throws Exception {
-        java.io.FileOutputStream out = new java.io.FileOutputStream(f);
-        out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        out.close();
+        if (f == null || text == null) return;
+        File parent = f.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        File tmp = new File(parent, f.getName() + ".tmp");
+        java.io.FileOutputStream out = new java.io.FileOutputStream(tmp);
+        try {
+            out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            out.flush();
+        } finally {
+            try { out.close(); } catch (Exception ignored) { }
+        }
+        if (!tmp.renameTo(f)) {
+            java.io.FileInputStream in = new java.io.FileInputStream(tmp);
+            try {
+                java.io.FileOutputStream dst = new java.io.FileOutputStream(f);
+                try {
+                    byte[] buf = new byte[8192];
+                    int r;
+                    while ((r = in.read(buf)) != -1) dst.write(buf, 0, r);
+                    dst.flush();
+                } finally {
+                    try { dst.close(); } catch (Exception ignored) { }
+                }
+            } finally {
+                try { in.close(); } catch (Exception ignored) { }
+            }
+            try { tmp.delete(); } catch (Exception ignored) { }
+        }
     }
 
     private static String applyMultiplayerIni(String text, boolean online,
             String masterAddr, int masterTcp, int udpUplink, String gameName) {
-        // Ensure sections exist and update relevant lines.
-        // Work line by line.
-        String[] lines = text.split("\n", -1);
-        StringBuilder sb = new StringBuilder();
-        String section = "";
-        boolean hasUBrowserAll = false;
-        boolean hasGameEngine = false;
-        boolean hasIpServerUplink = false;
-        // First pass: detect sections.
-        for (String line : lines) {
-            String t = line.trim();
-            if (t.startsWith("[") && t.endsWith("]")) {
-                String s = t.substring(1, t.length() - 1);
-                if (s.equalsIgnoreCase("UBrowserAll")) hasUBrowserAll = true;
-                if (s.equalsIgnoreCase("Engine.GameEngine")) hasGameEngine = true;
-                if (s.equalsIgnoreCase("IpServer.UdpServerUplink")) hasIpServerUplink = true;
-            }
-        }
+        if (text == null) text = "";
+        String normalized = text.replace("\r\n", "\n").replace("\r", "\n");
+        String[] lines = normalized.split("\n", -1);
 
-        // If sections missing, append them.
-        // We'll do in-place updates; append missing sections at end.
         StringBuilder out = new StringBuilder();
-        section = "";
         boolean inUBrowserAll = false;
-        boolean inGameEngine = false;
         boolean inIpServerUplink = false;
         boolean wroteUBrowserFactory = false;
-        boolean wroteUplinkInGameEngine = false;
+        boolean sawUBrowserAll = false;
+        boolean sawIpServerUplink = false;
+
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
             String t = line.trim();
-            if (t.startsWith("[") && t.endsWith("]")) {
-                // Leaving a section: if UBrowserAll and factory not written, append.
+            if (t.startsWith("[") && t.endsWith("]") && t.length() >= 2) {
                 if (inUBrowserAll && !wroteUBrowserFactory) {
-                    out.append("ListFactories[0]=UBrowser.UBrowserGSpyFact,MasterServerAddress=").append(masterAddr)
-                       .append(",MasterServerTCPPort=").append(masterTcp)
-                       .append(",Region=0,GameName=").append(gameName).append("\n");
+                    appendUbrowserFactory(out, online, masterAddr, masterTcp, gameName);
                     wroteUBrowserFactory = true;
                 }
-                if (inGameEngine && !wroteUplinkInGameEngine && online) {
-                    // append a ServerActors line for uplink if none found
-                }
-                section = t.substring(1, t.length() - 1);
-                inUBrowserAll = section.equalsIgnoreCase("UBrowserAll");
-                inGameEngine = section.equalsIgnoreCase("Engine.GameEngine");
-                inIpServerUplink = section.equalsIgnoreCase("IpServer.UdpServerUplink");
+                String s = t.substring(1, t.length() - 1).trim();
+                inUBrowserAll = s.equalsIgnoreCase("UBrowserAll");
+                inIpServerUplink = s.equalsIgnoreCase("IpServer.UdpServerUplink");
+                if (inUBrowserAll) sawUBrowserAll = true;
+                if (inIpServerUplink) sawIpServerUplink = true;
                 out.append(line).append("\n");
-                // If entering IpServer.UdpServerUplink, we will update lines.
                 continue;
             }
-            // Inside UBrowserAll: update ListFactories[0].
             if (inUBrowserAll && t.toLowerCase().startsWith("listfactories[0]")) {
-                if (online) {
-                    out.append("ListFactories[0]=UBrowser.UBrowserGSpyFact,MasterServerAddress=").append(masterAddr)
-                       .append(",MasterServerTCPPort=").append(masterTcp)
-                       .append(",Region=0,GameName=").append(gameName).append("\n");
-                } else {
-                    out.append("ListFactories[0]=\n");
-                }
+                appendUbrowserFactory(out, online, masterAddr, masterTcp, gameName);
                 wroteUBrowserFactory = true;
                 continue;
             }
-            // Inside Engine.GameEngine: update ServerActors uplink line.
-            if (inGameEngine && t.toLowerCase().startsWith("serveractors=") && t.toLowerCase().contains("udpserveruplink")) {
-                out.append("ServerActors=IpServer.UdpServerUplink MasterServerAddress=").append(masterAddr)
-                   .append(" MasterServerPort=").append(udpUplink).append("\n");
-                wroteUplinkInGameEngine = true;
-                continue;
-            }
-            // Inside IpServer.UdpServerUplink: update keys.
             if (inIpServerUplink) {
-                if (t.toLowerCase().startsWith("masterserveraddress=")) {
+                String low = t.toLowerCase();
+                if (low.startsWith("masterserveraddress=")) {
                     out.append("MasterServerAddress=").append(masterAddr).append("\n");
                     continue;
                 }
-                if (t.toLowerCase().startsWith("masterserverport=") || t.toLowerCase().startsWith("masterservertcpport=")) {
+                if (low.startsWith("masterserverport=") || low.startsWith("masterservertcpport=")) {
                     out.append("MasterServerPort=").append(udpUplink).append("\n");
                     continue;
                 }
-                if (t.toLowerCase().startsWith("gamename=")) {
+                if (low.startsWith("gamename=")) {
                     out.append("GameName=").append(gameName).append("\n");
                     continue;
                 }
@@ -654,41 +666,40 @@ public class GameActivity extends SDLActivity {
             out.append(line).append("\n");
         }
 
-        // Handle trailing section updates.
         if (inUBrowserAll && !wroteUBrowserFactory) {
-            out.append("ListFactories[0]=UBrowser.UBrowserGSpyFact,MasterServerAddress=").append(masterAddr)
-               .append(",MasterServerTCPPort=").append(masterTcp)
-               .append(",Region=0,GameName=").append(gameName).append("\n");
+            appendUbrowserFactory(out, online, masterAddr, masterTcp, gameName);
             wroteUBrowserFactory = true;
         }
 
-        text = out.toString();
+        String result = out.toString();
 
-        // Append missing sections.
         StringBuilder append = new StringBuilder();
-        if (!hasUBrowserAll) {
+        if (!sawUBrowserAll) {
             append.append("\n[UBrowserAll]\n");
-            if (online) {
-                append.append("ListFactories[0]=UBrowser.UBrowserGSpyFact,MasterServerAddress=").append(masterAddr)
-                     .append(",MasterServerTCPPort=").append(masterTcp)
-                     .append(",Region=0,GameName=").append(gameName).append("\n");
-            } else {
-                append.append("ListFactories[0]=\n");
-            }
+            appendUbrowserFactory(append, online, masterAddr, masterTcp, gameName);
             append.append("bHidden=True\n");
             append.append("bFallbackFactories=True\n");
         }
-        if (!hasIpServerUplink) {
+        if (!sawIpServerUplink) {
             append.append("\n[IpServer.UdpServerUplink]\n");
             append.append("MasterServerAddress=").append(masterAddr).append("\n");
             append.append("MasterServerPort=").append(udpUplink).append("\n");
             append.append("GameName=").append(gameName).append("\n");
         }
         if (append.length() > 0) {
-            text = text.trim() + "\n" + append.toString();
+            result = result.trim() + "\n" + append.toString();
         }
+        return result;
+    }
 
-        return text;
+    private static void appendUbrowserFactory(StringBuilder out, boolean online, String masterAddr, int masterTcp, String gameName) {
+        if (online) {
+            out.append("ListFactories[0]=UBrowser.UBrowserGSpyFact,MasterServerAddress=")
+               .append(masterAddr).append(",MasterServerTCPPort=").append(masterTcp)
+               .append(",Region=0,GameName=").append(gameName).append("\n");
+        } else {
+            out.append("ListFactories[0]=\n");
+        }
     }
 
     /** True when a file with the given name exists in the folder (any case). */
