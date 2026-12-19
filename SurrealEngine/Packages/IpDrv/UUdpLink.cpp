@@ -54,14 +54,36 @@ void UUdpLink::Tick(float elapsed)
 
 int UUdpLink::BindPort(int Port, bool bUseNextAvailable)
 {
+	// Allow clean re-bind on the same port (LAN restarts, host/join retries).
+	int reuse = 1;
+	setsockopt(handle, SOL_SOCKET, SO_REUSEADDR, (const char*)&reuse, sizeof(reuse));
+	// Let UDP broadcast discovery packets (LAN beacon) through.
+	int broadcast = 1;
+	setsockopt(handle, SOL_SOCKET, SO_BROADCAST, (const char*)&broadcast, sizeof(broadcast));
+
 	sockaddr_in addr;
 	memset(&addr, 0, sizeof(sockaddr_in));
+	// Bind to all interfaces so LAN peers on Wi-Fi can reach us.
 	addr.sin_addr.s_addr = INADDR_ANY;
 	addr.sin_port = htons(Port);
 
 	int result = bind(handle, (const sockaddr*)&addr, sizeof(sockaddr_in));
 	if (result == -1)
-		return 0;
+	{
+		// Try the next available port if requested.
+		if (bUseNextAvailable)
+		{
+			for (int p = Port + 1; p < Port + 20; p++)
+			{
+				addr.sin_port = htons(p);
+				result = bind(handle, (const sockaddr*)&addr, sizeof(sockaddr_in));
+				if (result != -1)
+					break;
+			}
+		}
+		if (result == -1)
+			return 0;
+	}
 
 #ifdef WIN32
 	int size = sizeof(sockaddr_in);

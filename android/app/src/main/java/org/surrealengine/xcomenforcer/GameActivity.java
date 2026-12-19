@@ -13,6 +13,7 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
+import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
@@ -95,6 +96,8 @@ public class GameActivity extends SDLActivity {
     // is missing. SDLActivity checks this before it starts SDL_main.
     private boolean holdGameStart;
 
+    private WifiManager.MulticastLock multicastLock;
+
     // The log text that the Save log button writes to a file.
     private String pendingLogToSave = "";
 
@@ -158,9 +161,41 @@ public class GameActivity extends SDLActivity {
             try { nativeSetTargetFps(fps); } catch (Throwable ignored) {}
             boolean optimize = launchIntent.getBooleanExtra("optimize", true);
             try { nativeSetOptimize(optimize); } catch (Throwable ignored) {}
+
+            // Multiplayer / master server settings.
+            boolean online = launchIntent.getBooleanExtra("onlineBrowser", true);
+            String masterAddr = launchIntent.getStringExtra("masterServerAddress");
+            if (masterAddr == null || masterAddr.isEmpty()) masterAddr =
+                getSharedPreferences("enforcer", MODE_PRIVATE).getString("masterServerAddress", "master.333networks.com");
+            int masterTcp = launchIntent.getIntExtra("masterServerTcpPort", 28900);
+            int udpUplink = launchIntent.getIntExtra("udpUplinkPort", 27900);
+            String gameName = launchIntent.getStringExtra("gameName");
+            if (gameName == null || gameName.isEmpty()) gameName =
+                getSharedPreferences("enforcer", MODE_PRIVATE).getString("gameName", "xcomenforcer");
+            try { updateMultiplayerIni(getGameDir(this), online, masterAddr, masterTcp, udpUplink, gameName); } catch (Throwable ignored) {}
+
+            // LAN launch override.
+            String lanMode = launchIntent.getStringExtra("lanMode");
+            if (lanMode != null && !lanMode.isEmpty()) {
+                try { nativeSetLanMode(lanMode); } catch (Throwable ignored) {}
+                String lanMap = launchIntent.getStringExtra("lanMap");
+                if (lanMap != null) try { nativeSetLanMap(lanMap); } catch (Throwable ignored) {}
+                String lanJoinIp = launchIntent.getStringExtra("lanJoinIp");
+                if (lanJoinIp != null) try { nativeSetLanJoinIp(lanJoinIp); } catch (Throwable ignored) {}
+                int lanPort = launchIntent.getIntExtra("lanPort", 7777);
+                try { nativeSetLanPort(lanPort); } catch (Throwable ignored) {}
+            } else {
+                try { nativeSetLanMode(""); } catch (Throwable ignored) {}
+            }
         } else {
             boolean prefOpt = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("optimize", true);
             try { nativeSetOptimize(prefOpt); } catch (Throwable ignored) {}
+            boolean online = getSharedPreferences("enforcer", MODE_PRIVATE).getBoolean("onlineBrowser", true);
+            String masterAddr = getSharedPreferences("enforcer", MODE_PRIVATE).getString("masterServerAddress", "master.333networks.com");
+            int masterTcp = getSharedPreferences("enforcer", MODE_PRIVATE).getInt("masterServerTcpPort", 28900);
+            int udpUplink = getSharedPreferences("enforcer", MODE_PRIVATE).getInt("udpUplinkPort", 27900);
+            String gameName = getSharedPreferences("enforcer", MODE_PRIVATE).getString("gameName", "xcomenforcer");
+            try { updateMultiplayerIni(getGameDir(this), online, masterAddr, masterTcp, udpUplink, gameName); } catch (Throwable ignored) {}
         }
 
         String dir = getGameDir(this);
@@ -189,11 +224,25 @@ public class GameActivity extends SDLActivity {
     /** Turns actor optimization on or off. */
     private static native void nativeSetOptimize(boolean value);
 
+    /** LAN multiplayer launch mode: "host", "join", or "". */
+    private static native void nativeSetLanMode(String value);
+    private static native void nativeSetLanMap(String value);
+    private static native void nativeSetLanJoinIp(String value);
+    private static native void nativeSetLanPort(int value);
+
     @Override
     protected void onCreate(android.os.Bundle savedInstanceState) {
         holdGameStart = needsFolderPermission() || !hasGameData(getGameDir(this));
         super.onCreate(savedInstanceState);
         sInstance = this;
+        try {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                multicastLock = wm.createMulticastLock("xcomenforcer");
+                multicastLock.setReferenceCounted(false);
+                multicastLock.acquire();
+            }
+        } catch (Throwable ignored) { }
         // Game-engine rotation: lock landscape here too (the manifest also
         // sets userLandscape), hide the status and navigation bars, and
         // never let Android recreate the window on rotation. The native
@@ -329,6 +378,26 @@ public class GameActivity extends SDLActivity {
     }
 
     @Override
+    protected void onPause() {
+        super.onPause();
+        releaseMulticastLock();
+    }
+
+    @Override
+    protected void onDestroy() {
+        releaseMulticastLock();
+        super.onDestroy();
+    }
+
+    private void releaseMulticastLock() {
+        try {
+            if (multicastLock != null && multicastLock.isHeld()) {
+                multicastLock.release();
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
         // Android shows the bars again when the window loses and gets focus
@@ -454,6 +523,172 @@ public class GameActivity extends SDLActivity {
         if (system == null || maps == null)
             return false;
         return containsFile(system, "Enforcer.u");
+    }
+
+    /** Update the active .ini files with multiplayer/master server settings. */
+    public static void updateMultiplayerIni(String gameDir, boolean online,
+            String masterAddr, int masterTcp, int udpUplink, String gameName) {
+        if (gameDir == null || gameDir.isEmpty()) return;
+        if (masterAddr == null || masterAddr.isEmpty()) masterAddr = "master.333networks.com";
+        if (gameName == null || gameName.isEmpty()) gameName = "xcomenforcer";
+        if (masterTcp <= 0) masterTcp = 28900;
+        if (udpUplink <= 0) udpUplink = 27900;
+
+        String[] iniNames = new String[] { "XCom.ini", "Enforcer.ini", "Default.ini" };
+        File system = findSubfolder(new File(gameDir), "System");
+        if (system == null) return;
+        for (String iniName : iniNames) {
+            File iniFile = new File(system, iniName);
+            if (!iniFile.exists() || !iniFile.isFile()) continue;
+            try {
+                String text = readFileText(iniFile);
+                text = applyMultiplayerIni(text, online, masterAddr, masterTcp, udpUplink, gameName);
+                writeFileText(iniFile, text);
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static String readFileText(File f) throws Exception {
+        java.io.FileInputStream in = new java.io.FileInputStream(f);
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int r;
+        while ((r = in.read(buf)) != -1) out.write(buf, 0, r);
+        in.close();
+        return new String(out.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
+    }
+
+    private static void writeFileText(File f, String text) throws Exception {
+        java.io.FileOutputStream out = new java.io.FileOutputStream(f);
+        out.write(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        out.close();
+    }
+
+    private static String applyMultiplayerIni(String text, boolean online,
+            String masterAddr, int masterTcp, int udpUplink, String gameName) {
+        // Ensure sections exist and update relevant lines.
+        // Work line by line.
+        String[] lines = text.split("\n", -1);
+        StringBuilder sb = new StringBuilder();
+        String section = "";
+        boolean hasUBrowserAll = false;
+        boolean hasGameEngine = false;
+        boolean hasIpServerUplink = false;
+        // First pass: detect sections.
+        for (String line : lines) {
+            String t = line.trim();
+            if (t.startsWith("[") && t.endsWith("]")) {
+                String s = t.substring(1, t.length() - 1);
+                if (s.equalsIgnoreCase("UBrowserAll")) hasUBrowserAll = true;
+                if (s.equalsIgnoreCase("Engine.GameEngine")) hasGameEngine = true;
+                if (s.equalsIgnoreCase("IpServer.UdpServerUplink")) hasIpServerUplink = true;
+            }
+        }
+
+        // If sections missing, append them.
+        // We'll do in-place updates; append missing sections at end.
+        StringBuilder out = new StringBuilder();
+        section = "";
+        boolean inUBrowserAll = false;
+        boolean inGameEngine = false;
+        boolean inIpServerUplink = false;
+        boolean wroteUBrowserFactory = false;
+        boolean wroteUplinkInGameEngine = false;
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            String t = line.trim();
+            if (t.startsWith("[") && t.endsWith("]")) {
+                // Leaving a section: if UBrowserAll and factory not written, append.
+                if (inUBrowserAll && !wroteUBrowserFactory) {
+                    out.append("ListFactories[0]=UBrowser.UBrowserGSpyFact,MasterServerAddress=").append(masterAddr)
+                       .append(",MasterServerTCPPort=").append(masterTcp)
+                       .append(",Region=0,GameName=").append(gameName).append("\n");
+                    wroteUBrowserFactory = true;
+                }
+                if (inGameEngine && !wroteUplinkInGameEngine && online) {
+                    // append a ServerActors line for uplink if none found
+                }
+                section = t.substring(1, t.length() - 1);
+                inUBrowserAll = section.equalsIgnoreCase("UBrowserAll");
+                inGameEngine = section.equalsIgnoreCase("Engine.GameEngine");
+                inIpServerUplink = section.equalsIgnoreCase("IpServer.UdpServerUplink");
+                out.append(line).append("\n");
+                // If entering IpServer.UdpServerUplink, we will update lines.
+                continue;
+            }
+            // Inside UBrowserAll: update ListFactories[0].
+            if (inUBrowserAll && t.toLowerCase().startsWith("listfactories[0]")) {
+                if (online) {
+                    out.append("ListFactories[0]=UBrowser.UBrowserGSpyFact,MasterServerAddress=").append(masterAddr)
+                       .append(",MasterServerTCPPort=").append(masterTcp)
+                       .append(",Region=0,GameName=").append(gameName).append("\n");
+                } else {
+                    out.append("ListFactories[0]=\n");
+                }
+                wroteUBrowserFactory = true;
+                continue;
+            }
+            // Inside Engine.GameEngine: update ServerActors uplink line.
+            if (inGameEngine && t.toLowerCase().startsWith("serveractors=") && t.toLowerCase().contains("udpserveruplink")) {
+                out.append("ServerActors=IpServer.UdpServerUplink MasterServerAddress=").append(masterAddr)
+                   .append(" MasterServerPort=").append(udpUplink).append("\n");
+                wroteUplinkInGameEngine = true;
+                continue;
+            }
+            // Inside IpServer.UdpServerUplink: update keys.
+            if (inIpServerUplink) {
+                if (t.toLowerCase().startsWith("masterserveraddress=")) {
+                    out.append("MasterServerAddress=").append(masterAddr).append("\n");
+                    continue;
+                }
+                if (t.toLowerCase().startsWith("masterserverport=") || t.toLowerCase().startsWith("masterservertcpport=")) {
+                    out.append("MasterServerPort=").append(udpUplink).append("\n");
+                    continue;
+                }
+                if (t.toLowerCase().startsWith("gamename=")) {
+                    out.append("GameName=").append(gameName).append("\n");
+                    continue;
+                }
+            }
+            out.append(line).append("\n");
+        }
+
+        // Handle trailing section updates.
+        if (inUBrowserAll && !wroteUBrowserFactory) {
+            out.append("ListFactories[0]=UBrowser.UBrowserGSpyFact,MasterServerAddress=").append(masterAddr)
+               .append(",MasterServerTCPPort=").append(masterTcp)
+               .append(",Region=0,GameName=").append(gameName).append("\n");
+            wroteUBrowserFactory = true;
+        }
+
+        text = out.toString();
+
+        // Append missing sections.
+        StringBuilder append = new StringBuilder();
+        if (!hasUBrowserAll) {
+            append.append("\n[UBrowserAll]\n");
+            if (online) {
+                append.append("ListFactories[0]=UBrowser.UBrowserGSpyFact,MasterServerAddress=").append(masterAddr)
+                     .append(",MasterServerTCPPort=").append(masterTcp)
+                     .append(",Region=0,GameName=").append(gameName).append("\n");
+            } else {
+                append.append("ListFactories[0]=\n");
+            }
+            append.append("bHidden=True\n");
+            append.append("bFallbackFactories=True\n");
+        }
+        if (!hasIpServerUplink) {
+            append.append("\n[IpServer.UdpServerUplink]\n");
+            append.append("MasterServerAddress=").append(masterAddr).append("\n");
+            append.append("MasterServerPort=").append(udpUplink).append("\n");
+            append.append("GameName=").append(gameName).append("\n");
+        }
+        if (append.length() > 0) {
+            text = text.trim() + "\n" + append.toString();
+        }
+
+        return text;
     }
 
     /** True when a file with the given name exists in the folder (any case). */

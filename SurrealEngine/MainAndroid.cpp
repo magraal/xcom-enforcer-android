@@ -9,6 +9,7 @@
 #include <jni.h>
 #include <atomic>
 #include <cstdlib>
+#include <cstdio>
 #include <deque>
 #include <string>
 #include <filesystem>
@@ -80,6 +81,38 @@ Java_org_surrealengine_xcomenforcer_GameActivity_nativeSetOptimize(JNIEnv*, jcla
 {
 	androidOptimize = (value == JNI_TRUE);
 	setenv("SE_OPTIMIZE", androidOptimize ? "1" : "0", 1);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_surrealengine_xcomenforcer_GameActivity_nativeSetLanMode(JNIEnv* env, jclass, jstring value)
+{
+	if (!value) { setenv("SE_LAN_MODE", "", 1); return; }
+	const char* chars = env->GetStringUTFChars(value, nullptr);
+	if (chars) { setenv("SE_LAN_MODE", chars, 1); env->ReleaseStringUTFChars(value, chars); }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_surrealengine_xcomenforcer_GameActivity_nativeSetLanMap(JNIEnv* env, jclass, jstring value)
+{
+	if (!value) { setenv("SE_LAN_MAP", "", 1); return; }
+	const char* chars = env->GetStringUTFChars(value, nullptr);
+	if (chars) { setenv("SE_LAN_MAP", chars, 1); env->ReleaseStringUTFChars(value, chars); }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_surrealengine_xcomenforcer_GameActivity_nativeSetLanJoinIp(JNIEnv* env, jclass, jstring value)
+{
+	if (!value) { setenv("SE_LAN_JOIN_IP", "", 1); return; }
+	const char* chars = env->GetStringUTFChars(value, nullptr);
+	if (chars) { setenv("SE_LAN_JOIN_IP", chars, 1); env->ReleaseStringUTFChars(value, chars); }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_org_surrealengine_xcomenforcer_GameActivity_nativeSetLanPort(JNIEnv*, jclass, jint value)
+{
+	char buf[32];
+	snprintf(buf, sizeof(buf), "%d", value > 0 ? (int)value : 7777);
+	setenv("SE_LAN_PORT", buf, 1);
 }
 
 // Returns the last error lines and the last engine log lines as plain text.

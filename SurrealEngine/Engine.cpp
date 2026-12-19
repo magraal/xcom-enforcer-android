@@ -163,6 +163,21 @@ void Engine::Run()
 	if (!LaunchInfo.noEntryMap)
 		LoadEntryMap();
 
+	// LAN multiplayer launch override (Android launcher).
+	const char* lanMode = std::getenv("SE_LAN_MODE");
+	if (lanMode && std::string(lanMode) == "host")
+	{
+		const char* lanMap = std::getenv("SE_LAN_MAP");
+		std::string mapName = (lanMap && *lanMap) ? lanMap : packages->GetIniValue("system", "URL", "LocalMap");
+		LaunchInfo.url = mapName + "?listen";
+	}
+	else if (lanMode && std::string(lanMode) == "join")
+	{
+		const char* lanIp = std::getenv("SE_LAN_JOIN_IP");
+		if (lanIp && *lanIp)
+			LaunchInfo.url = lanIp;
+	}
+
 	if (LaunchInfo.url.empty())
 		LoadMap(GetDefaultURL(packages->GetIniValue("system", "URL", "LocalMap")));
 	else
