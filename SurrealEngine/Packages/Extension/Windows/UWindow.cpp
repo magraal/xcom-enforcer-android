@@ -184,10 +184,10 @@ float UWindow::GetVirtualHeight()
 float UWindow::GetVirtualScale()
 {
 #ifdef __ANDROID__
-	// The menu layout is designed around a 600-tall virtual window. Keep the
-	// virtual height at 600 on every phone, so the menu fills the display
-	// height at a larger size and stays easier to tap.
-	return std::max(engine->viewport->ViewportHeight() / 600.0f, 0.25f);
+	// The menu layout is designed around a 600-tall virtual window. Use a
+	// smaller virtual height on Android so the menu scales up and the buttons
+	// and map list are easier to tap on a phone screen.
+	return std::max(engine->viewport->ViewportHeight() / 480.0f, 0.25f);
 #else
 	// Assume it was originally designed for 800x600. Find the closest clean integer scale factor.
 	return std::max(std::round(engine->viewport->ViewportHeight() / 600.0f), 1.0f);

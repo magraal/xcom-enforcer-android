@@ -98,6 +98,10 @@ public class MainActivity extends SDLActivity {
     // The log text that the Save log button writes to a file.
     private String pendingLogToSave = "";
 
+    // The launcher overlay shown before the game starts. It lets the user
+    // pick a game folder or start the game.
+    private View launcherOverlay;
+
     /**
      * Copies SurrealEngine.pk3 from the APK assets to the app files folder.
      * The APK cannot be read as a normal folder by the native engine, so the
@@ -173,6 +177,7 @@ public class MainActivity extends SDLActivity {
         requestLegacyStoragePermission();
         addTouchButtons();
         addTouchOverlay();
+        addLauncherOverlay();
         showFolderProblemAtStart();
     }
 
@@ -471,6 +476,74 @@ public class MainActivity extends SDLActivity {
         RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         mLayout.addView(overlay, params);
+    }
+
+    /**
+     * A full-screen launcher shown before the game starts. It uses the blue
+     * X-COM: Enforcer color and offers two actions: pick a game folder and
+     * start the game. Start removes the overlay so the game below can be
+     * used.
+     */
+    private void addLauncherOverlay() {
+        if (mLayout == null)
+            return;
+        if (needsFolderPermission() || !hasGameData(getGameDir(this)))
+            return;
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
+        root.setBackgroundColor(Color.rgb(0, 40, 110));
+        root.setAlpha(0.95f);
+
+        TextView title = new TextView(this);
+        title.setText("X-COM: ENFORCER");
+        title.setTextSize(30);
+        title.setTextColor(Color.WHITE);
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, 0, 0, 8);
+        root.addView(title);
+
+        TextView subtitle = new TextView(this);
+        subtitle.setText("Launcher");
+        subtitle.setTextSize(16);
+        subtitle.setTextColor(Color.rgb(180, 200, 255));
+        subtitle.setGravity(Gravity.CENTER);
+        subtitle.setPadding(0, 0, 40, 40);
+        root.addView(subtitle);
+
+        Button start = new Button(this);
+        start.setText("Start Game");
+        start.setTextSize(18);
+        start.setTextColor(Color.WHITE);
+        start.setBackgroundColor(Color.rgb(0, 90, 200));
+        int pad = (int) TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 16,
+            getResources().getDisplayMetrics());
+        start.setPadding(pad * 2, pad, pad * 2, pad);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.setMargins(0, 0, 0, pad);
+        start.setLayoutParams(sp);
+        start.setOnClickListener(v -> {
+            if (launcherOverlay != null && launcherOverlay.getParent() != null)
+                ((ViewGroup) launcherOverlay.getParent()).removeView(launcherOverlay);
+            launcherOverlay = null;
+        });
+        root.addView(start);
+
+        Button folder = new Button(this);
+        folder.setText("Pick Folder");
+        folder.setTextSize(16);
+        folder.setTextColor(Color.WHITE);
+        folder.setBackgroundColor(Color.rgb(0, 60, 140));
+        folder.setPadding(pad * 2, pad, pad * 2, pad);
+        folder.setOnClickListener(v -> selectEnforcerFolder());
+        root.addView(folder);
+
+        RelativeLayout.LayoutParams params = new RelativeLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        mLayout.addView(root, params);
+        launcherOverlay = root;
     }
 
     private Button makeButton(String text) {

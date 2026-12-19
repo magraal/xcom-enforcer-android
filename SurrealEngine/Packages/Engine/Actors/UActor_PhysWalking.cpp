@@ -289,7 +289,9 @@ void UActor::TickWalking(float elapsed)
 				// Slide along the blocking surface. This must work for actors as
 				// well as BSP walls, or the player sticks to every invisible
 				// blocker, crate and mover edge instead of walking around it.
-				bool worldWall = hit.Actor == Level() && hit.Normal.z < 0.2f && hit.Normal.z > -0.2f;
+				// Treat any wall that is not a floor or ceiling as a wall, so a
+				// monster that meets a wall slides along it instead of sticking.
+				bool worldWall = hit.Actor == Level() && hit.Normal.z < 0.5f && hit.Normal.z > -0.5f;
 				bool actorBlock = hit.Actor != Level() && hit.Actor != nullptr && hit.Actor->bCollideActors();
 				if (!handled && (worldWall || actorBlock))
 				{
