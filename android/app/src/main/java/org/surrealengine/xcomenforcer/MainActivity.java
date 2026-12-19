@@ -150,9 +150,8 @@ public class MainActivity extends SDLActivity {
             // The path is also passed as the first argument below.
         }
 
-        // CommandLine parses options as --name=value; "--url Map00" leaves the
-        // value empty and silently falls back to the menu map (NewEntry).
-        return new String[] { dir, "--url=Map00" };
+        // Start on the menu map (NewEntry) only, so the main menu shows first.
+        return new String[] { dir };
     }
 
     /** Sets the game root folder in the native engine. */

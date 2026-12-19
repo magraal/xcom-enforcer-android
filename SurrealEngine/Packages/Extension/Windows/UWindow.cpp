@@ -184,10 +184,10 @@ float UWindow::GetVirtualHeight()
 float UWindow::GetVirtualScale()
 {
 #ifdef __ANDROID__
-	// The menu layout is designed around 960x720. Keep the virtual height at
-	// 720 on every phone, so the menu fills the display height at full size
-	// and keeps the 4:3 aspect ratio of the reference layout.
-	return std::max(engine->viewport->ViewportHeight() / 720.0f, 0.25f);
+	// The menu layout is designed around a 600-tall virtual window. Keep the
+	// virtual height at 600 on every phone, so the menu fills the display
+	// height at a larger size and stays easier to tap.
+	return std::max(engine->viewport->ViewportHeight() / 600.0f, 0.25f);
 #else
 	// Assume it was originally designed for 800x600. Find the closest clean integer scale factor.
 	return std::max(std::round(engine->viewport->ViewportHeight() / 600.0f), 1.0f);
