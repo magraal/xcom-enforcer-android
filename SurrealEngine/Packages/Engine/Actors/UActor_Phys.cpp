@@ -17,33 +17,6 @@
 #include <algorithm>
 
 // Returns true only when an actor may physically stop movement. Pickups, effects,
-// sprites, dead/hidden actors and anything without collide+block flags never block.
-static bool ActorCanBlock(UActor* blocker, UActor* self, bool useBlockPlayers)
-{
-	if (!blocker || blocker->bDeleteMe() || blocker->bHidden())
-		return false;
-	if (!blocker->bCollideActors())
-		return false;
-	if (!(blocker->bBlockActors() || blocker->bBlockPlayers()))
-		return false;
-	EDrawType dt = (EDrawType)blocker->DrawType();
-	if (dt == DT_Sprite || dt == DT_SpriteAnimOnce || dt == DT_None)
-		return false;
-	std::string cls = blocker->Class ? blocker->Class->Name.ToString() : std::string();
-	std::string lc = cls;
-	std::transform(lc.begin(), lc.end(), lc.begin(), [](unsigned char c) { return (char)std::tolower(c); });
-	static const char* nonBlocking[] = { "pickup", "spark", "blood", "effect", "star", "sprite", "decal", "carcass", "gib", "corpse", "projectile" };
-	for (const char* k : nonBlocking)
-		if (lc.find(k) != std::string::npos)
-			return false;
-	bool blocks;
-	if (useBlockPlayers || UObject::TryCast<UPlayerPawn>(blocker) || UObject::TryCast<UProjectile>(blocker))
-		blocks = blocker->bBlockPlayers() && self->bBlockPlayers();
-	else
-		blocks = blocker->bBlockActors() && self->bBlockActors();
-	return blocks;
-}
-
 bool GLogCollisionBlocks = false;
 
 // Player movement/collision logging is only compiled in debug builds so release
@@ -324,27 +297,69 @@ std::pair<bool, vec3> UActor::CheckLocation(vec3 location, float radius, float h
 	if (!check)
 		return { true, location };
 
-	// What is a reasonable size for this grid? what did UE1 do?
-	int offset[] = { 0, 1, -1 };
-	bool found = false;
-	float scale = std::max(radius, height);
-	for (int z = 0; z < 3 && !found; z++)
+	// Shrink the test box by a tiny amount so that resting exactly on a
+	// floor or wall is not reported as an overlap.
+	const float contactEpsilon = 0.1f;
+	const float testRadius = std::max(radius - contactEpsilon, 0.0f);
+	const float testHeight = std::max(height - contactEpsilon, 0.0f);
+
+	auto fits = [&](const vec3& testLocation)
 	{
-		for (int y = 0; y < 3 && !found; y++)
+		CollisionHitList hits = XLevel()->Collision.OverlapTest(testLocation, testHeight, testRadius, false, true, false);
+		return hits.empty();
+	};
+
+	// Keep the exact requested location when it already fits. Jumping a whole
+	// radius/height away from a valid spawn point made monsters appear shifted.
+	if (fits(location))
+		return { true, location };
+
+	// Match UE1 ULevel::FindSpot: trace from the location toward the six
+	// sides of the spawn box and slide out of each wall by the hit distance.
+	// This moves the actor only as far as needed instead of jumping a full
+	// radius/height, which used to put large monsters inside walls or make
+	// their spawn fail completely.
+	const vec3 extents(radius, radius, height);
+	const float extentSize = length(extents);
+	vec3 adjusted = location;
+
+	auto adjust = [&](const vec3& offset, float traceLen)
+	{
+		if (traceLen <= 0.0f)
+			return;
+		auto hitList = XLevel()->Collision.Trace(adjusted, adjusted + offset, 0.0f, 0.0f, false, true, false);
+		if (!hitList.empty() && hitList.front().Fraction < 1.0f)
 		{
-			for (int x = 0; x < 3 && !found; x++)
+			adjusted += hitList.front().Normal * ((1.05f - hitList.front().Fraction) * traceLen);
+		}
+	};
+
+	for (float dir = -1.0f; dir <= 1.0f; dir += 2.0f)
+	{
+		adjust(vec3(dir * extents.x, 0.0f, 0.0f), extents.x);
+		adjust(vec3(0.0f, dir * extents.y, 0.0f), extents.y);
+		adjust(vec3(0.0f, 0.0f, dir * extents.z), extents.z);
+	}
+
+	if (fits(adjusted))
+		return { true, adjusted };
+
+	const float diagonalTraceLen = extentSize + 2.0f;
+	for (float dirX = -1.0f; dirX <= 1.0f; dirX += 2.0f)
+	{
+		for (float dirY = -1.0f; dirY <= 1.0f; dirY += 2.0f)
+		{
+			for (float dirZ = -1.0f; dirZ <= 1.0f; dirZ += 2.0f)
 			{
-				vec3 testlocation = location + vec3(offset[x] * scale, offset[y] * scale, offset[z] * scale);
-				CollisionHitList hits = XLevel()->Collision.OverlapTest(testlocation, height, radius, false, true, false);
-				if (hits.empty())
-				{
-					location = testlocation;
-					found = true;
-				}
+				adjust(vec3(dirX * extents.x, dirY * extents.y, dirZ * extents.z), diagonalTraceLen);
 			}
 		}
 	}
-	return { found, location };
+
+	if (fits(adjusted) && length(adjusted - location) <= 1.5f * extentSize)
+		return { true, adjusted };
+
+	return { false, location };
 }
 
 bool UActor::IsOverlapping(UActor* other)

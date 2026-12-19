@@ -7,6 +7,7 @@
 #include "Packages/Engine/Actors/Info/ULevelInfo.h"
 #include "Packages/Engine/Actors/Info/UGameInfo.h"
 #include "Packages/Engine/Actors/Pawn/UPlayerPawn.h"
+#include "Packages/Engine/Actors/UProjectile.h"
 #include "Packages/Engine/Resources/Level/ULevel.h"
 #include "Packages/Engine/Resources/Level/UModel.h"
 #include "Packages/Engine/Resources/Mesh/UMesh.h"
@@ -16,6 +17,8 @@
 #include "VM/ScriptCall.h"
 #include "VM/Frame.h"
 #include <sstream>
+#include <algorithm>
+#include <cctype>
 
 UActor* UActor::Spawn(UClass* SpawnClass, std::optional<UActor*> SpawnOwner, std::optional<NameString> SpawnTag, std::optional<vec3> SpawnLocation, std::optional<Rotator> SpawnRotation)
 {
@@ -29,26 +32,32 @@ UActor* UActor::Spawn(UClass* SpawnClass, std::optional<UActor*> SpawnOwner, std
 	vec3 location = requestedLocation;
 	Rotator rotation = SpawnRotation ? *SpawnRotation : Rotation();
 
+	float radius = SpawnClass->GetDefaultObject<UActor>()->CollisionRadius();
+	float height = SpawnClass->GetDefaultObject<UActor>()->CollisionHeight();
+	bool bCollideWorld = SpawnClass->GetDefaultObject<UActor>()->bCollideWorld();
+	bool bCollideWhenPlacing = SpawnClass->GetDefaultObject<UActor>()->bCollideWhenPlacing();
+
 	// Log the raw requested spawn location for debugging spawn shifts.
 	{
 		std::ostringstream _rl;
 		_rl << "SpawnRequest: class=" << SpawnClass->Name.ToString()
 		    << " requestedLoc=" << requestedLocation.x << "," << requestedLocation.y << "," << requestedLocation.z
-		    << " bCollideWorld=" << (SpawnClass->GetDefaultObject<UActor>()->bCollideWorld() ? 1 : 0)
-		    << " bCollideWhenPlacing=" << (SpawnClass->GetDefaultObject<UActor>()->bCollideWhenPlacing() ? 1 : 0);
+		    << " R=" << radius << " H=" << height
+		    << " bCollideWorld=" << (bCollideWorld ? 1 : 0)
+		    << " bCollideWhenPlacing=" << (bCollideWhenPlacing ? 1 : 0);
 		LogMessage(_rl.str());
 	}
 
-	float radius = SpawnClass->GetDefaultObject<UActor>()->CollisionRadius();
-	float height = SpawnClass->GetDefaultObject<UActor>()->CollisionHeight();
-	bool bCollideWorld = SpawnClass->GetDefaultObject<UActor>()->bCollideWorld();
-	bool bCollideWhenPlacing = SpawnClass->GetDefaultObject<UActor>()->bCollideWhenPlacing();
 	if (bCollideWorld || bCollideWhenPlacing)
 	{
 		auto result = CheckLocation(location, radius, height, bCollideWorld || bCollideWhenPlacing);
 		if (!result.first)
 		{
-			LogMessage("Could not find usable location when trying to spawn: " + SpawnClass->Name.ToString());
+			std::ostringstream _fail;
+			_fail << "Could not find usable location when trying to spawn: " << SpawnClass->Name.ToString()
+			      << " loc=" << requestedLocation.x << "," << requestedLocation.y << "," << requestedLocation.z
+			      << " R=" << radius << " H=" << height;
+			LogMessage(_fail.str());
 			return nullptr;
 		}
 		location = result.second;
@@ -99,6 +108,44 @@ UActor* UActor::Spawn(UClass* SpawnClass, std::optional<UActor*> SpawnOwner, std
 			CallEvent(actor, "PostPostBeginPlay");
 
 		actor->InitBase();
+
+		// Match UE1 ULevel::SpawnActor: reject a spawn that still overlaps a
+		// blocking actor after PostBeginPlay. Without this, wave spawns could
+		// stack several monsters in the same spot.
+		// Only actors that can truly block (see ActorCanBlock) are considered,
+		// so pickups, effects, sprites, hidden/dead actors and non-blocking
+		// actors never cause a valid spawn to be rejected.
+		if (actor->bCollideActors())
+		{
+			const bool useBlockPlayers = UObject::TryCast<UPlayerPawn>(actor) || UObject::TryCast<UProjectile>(actor);
+			Array<UActor*> encroachingActors = XLevel()->Collision.EncroachingActors(actor);
+			for (UActor* other : encroachingActors)
+			{
+				if (!other || other == actor || other == Level())
+					continue;
+				if (!ActorCanBlock(other, actor, useBlockPlayers))
+					continue;
+				if (CallEvent(actor, EventName::EncroachingOn, { ExpressionValue::ObjectValue(other) }).ToBool())
+				{
+					std::ostringstream _rej;
+					_rej << "Spawn rejected by encroachment: class=" << SpawnClass->Name.ToString()
+					     << " actor=" << actor->Name.ToString()
+					     << " other=" << (other->Class ? other->Class->Name.ToString() : std::string("null"))
+					     << " otherName=" << other->Name.ToString();
+					LogMessage(_rej.str());
+					actor->Destroy();
+					return nullptr;
+				}
+			}
+			for (UActor* other : encroachingActors)
+			{
+				if (!other || other == actor || other == Level())
+					continue;
+				if (!ActorCanBlock(other, actor, useBlockPlayers))
+					continue;
+				CallEvent(other, EventName::EncroachedBy, { ExpressionValue::ObjectValue(actor) });
+			}
+		}
 
 		if (engine->LaunchInfo.ue1Version >= 400)
 		{
@@ -507,4 +554,30 @@ float UActor::AIGetLightLevel(const vec3& Location)
 	// Unused by script
 	LogUnimplemented("Actor.AIGetLightLevel");
 	return 1.0f;
+}
+
+bool UActor::ActorCanBlock(UActor* blocker, UActor* self, bool useBlockPlayers)
+{
+	if (!blocker || blocker->bDeleteMe() || blocker->bHidden())
+		return false;
+	if (!blocker->bCollideActors())
+		return false;
+	if (!(blocker->bBlockActors() || blocker->bBlockPlayers()))
+		return false;
+	EDrawType dt = (EDrawType)blocker->DrawType();
+	if (dt == DT_Sprite || dt == DT_SpriteAnimOnce || dt == DT_None)
+		return false;
+	std::string cls = blocker->Class ? blocker->Class->Name.ToString() : std::string();
+	std::string lc = cls;
+	std::transform(lc.begin(), lc.end(), lc.begin(), [](unsigned char c) { return (char)std::tolower(c); });
+	static const char* nonBlocking[] = { "pickup", "spark", "blood", "effect", "star", "sprite", "decal", "carcass", "gib", "corpse", "projectile" };
+	for (const char* k : nonBlocking)
+		if (lc.find(k) != std::string::npos)
+			return false;
+	bool blocks;
+	if (useBlockPlayers || UObject::TryCast<UPlayerPawn>(blocker) || UObject::TryCast<UProjectile>(blocker))
+		blocks = blocker->bBlockPlayers() && self->bBlockPlayers();
+	else
+		blocks = blocker->bBlockActors() && self->bBlockActors();
+	return blocks;
 }

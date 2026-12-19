@@ -441,6 +441,9 @@ public:
 
 	std::pair<bool, vec3> CheckLocation(vec3 location, float radius, float height, bool check);
 
+	// Returns true only when an actor may physically stop movement/spawn.
+	static bool ActorCanBlock(UActor* blocker, UActor* self, bool useBlockPlayers);
+
 	bool SetLocation(const vec3& newLocation);
 	bool SetRotation(const Rotator& newRotation);
 	bool SetCollisionSize(float newRadius, float newHeight);
