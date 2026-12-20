@@ -44,6 +44,10 @@ set(SURREALCOMMON_SOURCES
 	SurrealEngine/DebuggerApp.h
 	SurrealEngine/Engine.cpp
 	SurrealEngine/Engine.h
+	SurrealEngine/LanDiscovery.cpp
+	SurrealEngine/LanDiscovery.h
+	SurrealEngine/LanNet.cpp
+	SurrealEngine/LanNet.h
 	SurrealEngine/GameFolder.cpp
 	SurrealEngine/GameFolder.h
 	SurrealEngine/LauncherSettings.cpp

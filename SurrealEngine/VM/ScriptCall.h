@@ -33,6 +33,7 @@ enum class EventName
 	NotifyLevelChange, InitGame, PreLogin, Login,
 	Possess, TravelPreAccept, AcceptInventory, TravelPostAccept,
 	PostLogin, KeyType, KeyEvent,
+	Opened, Closed, Accepted, ReceivedText, ReceivedLine, ReceivedBinary,
 
 	MaxEventNameValue // Why isn't this part of C++ after 40+ years of people doing this in both C and C++?
 };

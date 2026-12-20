@@ -51,12 +51,6 @@ public class LauncherActivity extends Activity {
     private static final String KEY_FPS = "targetFps";    // 30 or 60
     private static final String KEY_OPTIMIZE = "optimize"; // actor tick optimization
 
-    private static final String KEY_ONLINE = "onlineBrowser";
-    private static final String KEY_MASTER_ADDR = "masterServerAddress";
-    private static final String KEY_MASTER_TCP = "masterServerTcpPort";
-    private static final String KEY_UDP_UPLINK = "udpUplinkPort";
-    private static final String KEY_GAME_NAME = "gameName";
-
     private static final int REQUEST_PICK_FOLDER = 2001;
     private static final int REQUEST_STORAGE_PERMISSION = 2002;
 
@@ -70,13 +64,6 @@ public class LauncherActivity extends Activity {
     private Button optimizeOnButton;
     private Button optimizeOffButton;
 
-    private Button onlineOnButton;
-    private Button onlineOffButton;
-    private EditText masterAddrEdit;
-    private EditText masterTcpEdit;
-    private EditText udpUplinkEdit;
-    private EditText gameNameEdit;
-
     private TextView localIpText;
     private EditText directIpEdit;
     private TextView lanStatusText;
@@ -86,12 +73,6 @@ public class LauncherActivity extends Activity {
     private int targetFps = 60;
     private boolean optimize = true;
 
-    private boolean onlineBrowser = true;
-    private String masterAddr = "master.333networks.com";
-    private int masterTcp = 28900;
-    private int udpUplink = 27900;
-    private String gameName = "xcomenforcer";
-
     private boolean vulkanSupported = false;
 
     private WifiManager.MulticastLock multicastLock;
@@ -99,6 +80,7 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        acquireMulticastLock();
         if (statusText != null) {
             updateStatus();
         }
@@ -116,11 +98,14 @@ public class LauncherActivity extends Activity {
         targetFps = prefs.getInt(KEY_FPS, 60);
         optimize = prefs.getBoolean(KEY_OPTIMIZE, true);
 
-        onlineBrowser = prefs.getBoolean(KEY_ONLINE, true);
-        masterAddr = prefs.getString(KEY_MASTER_ADDR, "master.333networks.com");
-        masterTcp = prefs.getInt(KEY_MASTER_TCP, 28900);
-        udpUplink = prefs.getInt(KEY_UDP_UPLINK, 27900);
-        gameName = prefs.getString(KEY_GAME_NAME, "xcomenforcer");
+        // Remove saved values from the old external master server settings.
+        prefs.edit()
+            .remove("onlineBrowser")
+            .remove("masterServerAddress")
+            .remove("masterServerTcpPort")
+            .remove("udpUplinkPort")
+            .remove("gameName")
+            .apply();
 
         vulkanSupported = isVulkanSupported();
         if (!vulkanSupported && "Vulkan".equals(renderer)) {
@@ -282,46 +267,6 @@ public class LauncherActivity extends Activity {
         optimizeRow.addView(optimizeOffButton);
         root.addView(optimizeRow);
 
-        // Multiplayer / online section
-        TextView mpLabel = new TextView(this);
-        mpLabel.setText("Multiplayer - Online (333networks)");
-        mpLabel.setTextSize(14);
-        mpLabel.setTextColor(Color.WHITE);
-        mpLabel.setPadding(0, dp(16), 0, dp(4));
-        root.addView(mpLabel);
-
-        LinearLayout onlineRow = new LinearLayout(this);
-        onlineRow.setOrientation(LinearLayout.HORIZONTAL);
-        onlineRow.setGravity(Gravity.CENTER);
-        onlineOnButton = new Button(this);
-        onlineOnButton.setText("Online browser On");
-        onlineOnButton.setOnClickListener(v -> setOnline(true));
-        styleButton(onlineOnButton, Color.rgb(0, 90, 200));
-        onlineRow.addView(onlineOnButton);
-        onlineOffButton = new Button(this);
-        onlineOffButton.setText("Online browser Off");
-        onlineOffButton.setOnClickListener(v -> setOnline(false));
-        styleButton(onlineOffButton, Color.rgb(0, 90, 200));
-        onlineRow.addView(onlineOffButton);
-        root.addView(onlineRow);
-
-        masterAddrEdit = makeEdit("Master server address", masterAddr);
-        root.addView(masterAddrEdit);
-        masterTcpEdit = makeEdit("Master TCP port (28900)", String.valueOf(masterTcp));
-        masterTcpEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
-        root.addView(masterTcpEdit);
-        udpUplinkEdit = makeEdit("UDP uplink port (27900)", String.valueOf(udpUplink));
-        udpUplinkEdit.setInputType(InputType.TYPE_CLASS_NUMBER);
-        root.addView(udpUplinkEdit);
-        gameNameEdit = makeEdit("Game name (xcomenforcer)", gameName);
-        root.addView(gameNameEdit);
-
-        Button applyMp = new Button(this);
-        applyMp.setText("Apply multiplayer settings");
-        applyMp.setOnClickListener(v -> applyMultiplayer());
-        styleButton(applyMp, Color.rgb(0, 90, 200));
-        root.addView(applyMp);
-
         // LAN section
         TextView lanLabel = new TextView(this);
         lanLabel.setText("Multiplayer - LAN / Wi-Fi");
@@ -385,7 +330,6 @@ public class LauncherActivity extends Activity {
         updateRendererButtons();
         updateFpsButtons();
         updateOptimizeButtons();
-        updateOnlineButtons();
     }
 
     private EditText makeEdit(String hint, String value) {
@@ -510,48 +454,18 @@ public class LauncherActivity extends Activity {
         updateOptimizeButtons();
     }
 
-    private void setOnline(boolean value) {
-        onlineBrowser = value;
-        savePrefs();
-        updateOnlineButtons();
-    }
-
-    private void applyMultiplayer() {
-        try {
-            if (masterAddrEdit != null) {
-                masterAddr = masterAddrEdit.getText().toString().trim();
-            }
-            if (masterAddr == null || masterAddr.isEmpty()) masterAddr = "master.333networks.com";
-            if (masterTcpEdit != null) {
-                try { masterTcp = Integer.parseInt(masterTcpEdit.getText().toString().trim()); } catch (Exception ignored) { }
-            }
-        } catch (Exception ignored) { }
-        try {
-            if (udpUplinkEdit != null) {
-                try { udpUplink = Integer.parseInt(udpUplinkEdit.getText().toString().trim()); } catch (Exception ignored) { }
-            }
-        } catch (Exception ignored) { }
-        if (gameNameEdit != null) {
-            gameName = gameNameEdit.getText().toString().trim();
-        }
-        if (gameName == null || gameName.isEmpty()) gameName = "xcomenforcer";
-        if (masterTcp <= 0 || masterTcp > 65535) masterTcp = 28900;
-        if (udpUplink <= 0 || udpUplink > 65535) udpUplink = 27900;
-        savePrefs();
-        Toast.makeText(this, "Multiplayer settings saved.", Toast.LENGTH_SHORT).show();
-    }
-
     private void savePrefs() {
+        // Keep the old external master server keys deleted.
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putString(KEY_GAME_DIR, gameDir)
             .putString(KEY_RENDERER, renderer)
             .putInt(KEY_FPS, targetFps)
             .putBoolean(KEY_OPTIMIZE, optimize)
-            .putBoolean(KEY_ONLINE, onlineBrowser)
-            .putString(KEY_MASTER_ADDR, masterAddr)
-            .putInt(KEY_MASTER_TCP, masterTcp)
-            .putInt(KEY_UDP_UPLINK, udpUplink)
-            .putString(KEY_GAME_NAME, gameName)
+            .remove("onlineBrowser")
+            .remove("masterServerAddress")
+            .remove("masterServerTcpPort")
+            .remove("udpUplinkPort")
+            .remove("gameName")
             .apply();
     }
 
@@ -573,13 +487,6 @@ public class LauncherActivity extends Activity {
         optimizeOnButton.setBackgroundColor(optimize
             ? Color.rgb(0, 160, 80) : Color.rgb(0, 90, 200));
         optimizeOffButton.setBackgroundColor(!optimize
-            ? Color.rgb(0, 160, 80) : Color.rgb(0, 90, 200));
-    }
-
-    private void updateOnlineButtons() {
-        onlineOnButton.setBackgroundColor(onlineBrowser
-            ? Color.rgb(0, 160, 80) : Color.rgb(0, 90, 200));
-        onlineOffButton.setBackgroundColor(!onlineBrowser
             ? Color.rgb(0, 160, 80) : Color.rgb(0, 90, 200));
     }
 
@@ -678,8 +585,9 @@ public class LauncherActivity extends Activity {
             java.util.ArrayList<String> found = new java.util.ArrayList<>();
             DatagramSocket sock = null;
             try {
-                // Try to bind the well-known discovery port; fall back to an
-                // ephemeral port if it is already in use.
+                // UE1 LAN discovery: the browser binds BeaconPort (7778) and
+                // broadcasts REPORTQUERY to the server beacon port (7777).
+                // Replies look like "xcomenforcer 7778".
                 try {
                     sock = new DatagramSocket(null);
                     sock.setReuseAddress(true);
@@ -689,22 +597,51 @@ public class LauncherActivity extends Activity {
                     sock = new DatagramSocket(0);
                 }
                 sock.setBroadcast(true);
-                sock.setSoTimeout(1000);
-                // Send a discovery probe so hosts that listen can reply.
-                try {
-                    byte[] probe = "XCOMENFORCER_DISCOVER".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                    DatagramPacket outP = new DatagramPacket(probe, probe.length,
-                            java.net.InetAddress.getByName("255.255.255.255"), 7778);
-                    sock.send(outP);
-                } catch (Exception ignored) { }
+                sock.setSoTimeout(300);
+
+                java.util.ArrayList<java.net.InetAddress> targets = new java.util.ArrayList<>();
+                try { targets.add(java.net.InetAddress.getByName("255.255.255.255")); } catch (Exception ignored) { }
+                String localIp = getLocalIp();
+                String subnet = subnetBroadcast(localIp);
+                if (subnet != null) {
+                    try { targets.add(java.net.InetAddress.getByName(subnet)); } catch (Exception ignored) { }
+                }
+                byte[] probe = "REPORTQUERY".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                for (java.net.InetAddress target : targets) {
+                    for (int port : new int[] { 7777, 7778 }) {
+                        try {
+                            sock.send(new DatagramPacket(probe, probe.length, target, port));
+                        } catch (Exception ignored) { }
+                    }
+                }
+
                 byte[] buf = new byte[512];
-                long end = System.currentTimeMillis() + 3000;
+                long end = System.currentTimeMillis() + 3500;
                 while (!scanCancelled && System.currentTimeMillis() < end) {
                     try {
                         DatagramPacket p = new DatagramPacket(buf, buf.length);
                         sock.receive(p);
                         String ip = p.getAddress().getHostAddress();
-                        if (ip != null && !found.contains(ip)) found.add(ip);
+                        if (ip == null || ip.startsWith("0.")) continue;
+                        String text = new String(p.getData(), 0, p.getLength(),
+                                java.nio.charset.StandardCharsets.UTF_8).trim();
+                        int queryPort = 7778;
+                        String low = text.toLowerCase(java.util.Locale.ROOT);
+                        if (low.startsWith("xcomenforcer ")) {
+                            try {
+                                queryPort = Integer.parseInt(text.substring(13).trim().split("\\s+")[0]);
+                            } catch (Exception ignored) { }
+                        } else if (low.startsWith("xcomenforcer_server ")) {
+                            try {
+                                String[] parts = text.trim().split("\\s+");
+                                if (parts.length >= 3) queryPort = Integer.parseInt(parts[2]);
+                            } catch (Exception ignored) { }
+                        } else if (!low.startsWith("\\")) {
+                            continue;
+                        }
+                        if (queryPort <= 0 || queryPort > 65535) queryPort = 7778;
+                        String entry = ip + ":" + queryPort;
+                        if (!found.contains(entry)) found.add(entry);
                     } catch (java.net.SocketTimeoutException ignored) {
                         // Expected between packets; keep scanning until end time.
                     } catch (Exception e) {
@@ -734,6 +671,22 @@ public class LauncherActivity extends Activity {
         }).start();
     }
 
+    /** Subnet broadcast address for an IPv4 address with a /24 mask. */
+    private static String subnetBroadcast(String ip) {
+        if (ip == null) return null;
+        String[] parts = ip.split("\\.");
+        if (parts.length != 4) return null;
+        try {
+            int a = Integer.parseInt(parts[0]);
+            int b = Integer.parseInt(parts[1]);
+            int c = Integer.parseInt(parts[2]);
+            if (a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255) return null;
+            return a + "." + b + "." + c + ".255";
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     private void runOnUiThreadSafe(Runnable r) {
         try { runOnUiThread(r); } catch (Exception ignored) { }
     }
@@ -752,18 +705,12 @@ public class LauncherActivity extends Activity {
             Toast.makeText(this, "Pick a valid game data folder first.", Toast.LENGTH_LONG).show();
             return;
         }
-        applyMultiplayer();
         savePrefs();
         Intent intent = new Intent(this, GameActivity.class);
         intent.putExtra("gameDataPath", gameDir);
         intent.putExtra("renderer", renderer);
         intent.putExtra("targetFps", targetFps);
         intent.putExtra("optimize", optimize);
-        intent.putExtra("onlineBrowser", onlineBrowser);
-        intent.putExtra("masterServerAddress", masterAddr);
-        intent.putExtra("masterServerTcpPort", masterTcp);
-        intent.putExtra("udpUplinkPort", udpUplink);
-        intent.putExtra("gameName", gameName);
         intent.putExtra("lanMode", lanMode);
         intent.putExtra("lanMap", lanMap);
         intent.putExtra("lanPort", lanPort);

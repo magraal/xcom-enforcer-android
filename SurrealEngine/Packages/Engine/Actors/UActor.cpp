@@ -261,6 +261,9 @@ bool UActor::Destroy()
 
 void UActor::Tick(float elapsed)
 {
+	if (bNetProxy)
+		return;
+
 	if (engine->LaunchInfo.IsDeusEx())
 	{
 		DistanceFromPlayer() = length(engine->viewport->Actor()->Location() - Location());

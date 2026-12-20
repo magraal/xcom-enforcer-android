@@ -625,6 +625,11 @@ public:
 	// Index in level Actors array
 	int Index = -1;
 
+	// True when another machine owns this actor's simulation (LAN client
+	// proxy or host-side remote player pawn). Such actors are driven by
+	// network snapshots and skip local script/physics ticks.
+	bool bNetProxy = false;
+
 	// Child actor tracking
 	Array<UActor*> ChildActors;
 	// Based actor tracking

@@ -40,6 +40,9 @@ class USurrealRenderDevice;
 class USurrealAudioDevice;
 class USurrealNetworkDevice;
 class USurrealClient;
+class LanDiscovery;
+class LanServer;
+class LanClient;
 class BspSurface;
 class BspNode;
 class LightMapIndex;
@@ -181,6 +184,9 @@ public:
 	std::unique_ptr<PackageManager> packages;
 	std::unique_ptr<GameWindow> window;
 	std::unique_ptr<RenderSubsystem> render;
+	std::unique_ptr<LanDiscovery> lanServer;
+	std::unique_ptr<LanServer> lanNetServer;
+	std::unique_ptr<LanClient> lanClient;
 
 	int MouseMoveX = 0;
 	int MouseMoveY = 0;
@@ -228,6 +234,9 @@ public:
 
 private:
 	std::map<std::string, std::string> CreateTravelInfo(bool transferItems);
+	bool JoinLanServer(const std::string& address, const std::string& playerName);
+
+	bool loadingAsLanClient = false;
 
 	void LogGamePackageSHA1Sums() const;
 	void GetLevelInfoObject();

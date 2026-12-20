@@ -3,6 +3,7 @@
 #include "UActor.h"
 #include "VM/ScriptCall.h"
 #include "Engine.h"
+#include "LanNet.h"
 
 void UActor::CheckPendingTouch()
 {
@@ -26,6 +27,11 @@ void UActor::Touch(UActor* actor)
 {
 	// Don't setup touch if any object has been destroyed
 	if (bDeleteMe() || actor->bDeleteMe())
+		return;
+
+	// On a LAN client, actors owned by the host are driven by snapshots.
+	// Do not run local touch scripts for those proxies.
+	if (engine->lanClient && (engine->lanClient->IsProxyActor(this) || engine->lanClient->IsProxyActor(actor)))
 		return;
 
 	if (engine->LaunchInfo.IsUnrealTournament_469())
@@ -126,6 +132,9 @@ void UActor::Touch(UActor* actor)
 
 void UActor::UnTouch(UActor* actor)
 {
+	if (engine->lanClient && (engine->lanClient->IsProxyActor(this) || engine->lanClient->IsProxyActor(actor)))
+		return;
+
 	auto TouchingArray = Touching();
 	auto TouchingArray2 = actor->Touching();
 

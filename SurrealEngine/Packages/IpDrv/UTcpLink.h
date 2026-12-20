@@ -30,4 +30,5 @@ public:
 	TypedScriptArray<void*> SendFIFO() { return DynamicArray<void*>(PropOffsets_TcpLink.SendFIFO); }
 
 	socket_t handle = invalid_socket_value;
+	bool connecting = false;
 };

@@ -37,6 +37,8 @@ extern bool GLogCollisionBlocks;
 #include "Packages/Engine/Subsystems/USurrealRenderDevice.h"
 #include "Packages/Engine/Subsystems/USurrealAudioDevice.h"
 #include "Packages/Engine/Subsystems/USurrealNetworkDevice.h"
+#include "LanDiscovery.h"
+#include "LanNet.h"
 #include "Packages/Extension/UPlayerPawnExt.h"
 #include "Packages/Extension/Flags/UFlag.h"
 #include "Packages/Extension/Flags/UFlagBase.h"
@@ -115,6 +117,13 @@ Engine::Engine(GameLaunchInfo launchinfo) : LaunchInfo(launchinfo)
 
 Engine::~Engine()
 {
+	if (lanServer)
+		lanServer->Stop();
+	if (lanNetServer)
+		lanNetServer->Stop();
+	if (lanClient)
+		lanClient->Disconnect();
+
 	if (audiodev)
 		audiodev->ShutdownDevice();
 
@@ -175,7 +184,9 @@ void Engine::Run()
 	{
 		const char* lanIp = std::getenv("SE_LAN_JOIN_IP");
 		if (lanIp && *lanIp)
-			LaunchInfo.url = lanIp;
+		{
+			JoinLanServer(lanIp, "");
+		}
 	}
 
 	if (LaunchInfo.url.empty())
@@ -270,6 +281,13 @@ void Engine::Run()
 		if (Level)
 			Level->Tick(levelElapsed, m_GamePaused);
 
+		if (lanServer)
+			lanServer->Tick();
+		if (lanNetServer)
+			lanNetServer->Tick(realTimeElapsed);
+		if (lanClient)
+			lanClient->Tick(realTimeElapsed);
+
 		if (dxRootWindow)
 			dxRootWindow->Tick(levelElapsed); // Should this maybe be realTimeElapsed?
 
@@ -332,6 +350,21 @@ void Engine::Run()
 
 			SaveGameInfo.SaveGameSlot = DONT_SAVE_GAME;
 			SaveGameInfo.SaveGameDescription.clear();
+		}
+
+		// LAN client: the server sent its map name in the welcome message.
+		if (lanClient && lanClient->HasPendingMap())
+		{
+			std::string mapName = lanClient->TakePendingMap();
+			if (!mapName.empty())
+			{
+				LogMessage("LAN client: loading server map " + mapName);
+				loadingAsLanClient = true;
+				LoadMap(GetDefaultURL(mapName), {});
+				loadingAsLanClient = false;
+				LoginPlayer();
+				lanClient->OnMapLoaded();
+			}
 		}
 
 		// Check if there is a new map to load
@@ -677,6 +710,14 @@ void Engine::ClientTravel(const std::string& newURL, ETravelType travelType, boo
 {
 	UnrealURL url(newURL);
 
+	// A remote server address (ip:port or host name) needs a LAN client.
+	if (!url.Host.empty() || url.Map.find(':') != std::string::npos || newURL.rfind("unreal://", 0) == 0)
+	{
+		std::string address = !url.Host.empty() ? (url.Host + ":" + std::to_string(url.Port)) : url.Map;
+		JoinLanServer(address, url.GetOption("Name"));
+		return;
+	}
+
 	if (url.HasOption("entry"))
 	{
 		// Intro map travels to ?entry when escape is pressed.
@@ -727,6 +768,56 @@ void Engine::ClientTravel(const std::string& newURL, ETravelType travelType, boo
 	ClientTravelInfo.TransferItems = transferItems;
 }
 
+bool Engine::JoinLanServer(const std::string& address, const std::string& playerName)
+{
+	std::string s = address;
+	while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.erase(s.begin());
+	while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
+	if (s.rfind("unreal://", 0) == 0)
+		s = s.substr(9);
+	size_t q = s.find('?');
+	if (q != std::string::npos)
+		s = s.substr(0, q);
+	size_t slash = s.find('/');
+	if (slash != std::string::npos)
+		s = s.substr(0, slash);
+
+	int defaultPort = 7777;
+	if (const char* envPort = std::getenv("SE_LAN_PORT"))
+	{
+		int p = std::atoi(envPort);
+		if (p > 0 && p <= 65535)
+			defaultPort = p;
+	}
+
+	std::string host = s;
+	int port = defaultPort;
+	size_t colon = s.rfind(':');
+	if (colon != std::string::npos)
+	{
+		host = s.substr(0, colon);
+		int p = std::atoi(s.substr(colon + 1).c_str());
+		if (p > 0 && p <= 65535)
+			port = p;
+	}
+	if (host.empty())
+	{
+		LogMessage("LAN join: empty host address");
+		return false;
+	}
+
+	std::string name = playerName;
+	if (name.empty())
+		name = packages->GetIniValue("user", "DefaultPlayer", "Name");
+	if (name.empty())
+		name = "Player";
+
+	lanClient = std::make_unique<LanClient>();
+	bool ok = lanClient->Connect(host, port, name);
+	LogMessage("LAN join: requesting " + host + ":" + std::to_string(port) + " as " + name);
+	return ok;
+}
+
 UnrealURL Engine::GetDefaultURL(const std::string& map)
 {
 	UnrealURL url;
@@ -772,6 +863,11 @@ void Engine::LoadEntryMap()
 
 void Engine::UnloadMap()
 {
+	if (lanServer)
+		lanServer->Stop();
+	if (lanNetServer)
+		lanNetServer->Stop();
+
 	if (LevelPackage && LevelPackage != EntryLevelPackage)
 		packages->UnloadPackage(LevelPackage);
 
@@ -808,7 +904,9 @@ void Engine::LoadMap(const UnrealURL& url, const std::map<std::string, std::stri
 	if (LaunchInfo.ue1Version > 219)
 		LevelInfo->MinNetVersion() = LaunchInfo.gameVersionString + " SE";
 	LevelInfo->bHighDetailMode() = true;
-	LevelInfo->NetMode() = 0; // NM_StandAlone
+	const bool listenServer = url.HasOption("listen");
+	LevelInfo->NetMode() = listenServer ? (uint8_t)NM_ListenServer
+		: (loadingAsLanClient ? (uint8_t)NM_Client : (uint8_t)NM_Standalone);
 	LevelInfo->DefaultTexture() = engine->DefaultTexture;
 
 	LevelInfo->URL = url;
@@ -883,6 +981,34 @@ void Engine::LoadMap(const UnrealURL& url, const std::map<std::string, std::stri
 
 		for (size_t i = 0; i < Level->Actors.size(); i++) { if (Level->Actors[i]) Level->Actors[i]->InitBase(); }
 		LevelInfo->bStartup() = false;
+	}
+
+	if (listenServer)
+	{
+		int gamePort = 7777;
+		std::string portOpt = url.GetOption("port");
+		if (!portOpt.empty())
+		{
+			int p = std::atoi(portOpt.c_str());
+			if (p > 0 && p <= 65535) gamePort = p;
+		}
+		const char* envPort = std::getenv("SE_LAN_PORT");
+		if (envPort && *envPort)
+		{
+			int p = std::atoi(envPort);
+			if (p > 0 && p <= 65535) gamePort = p;
+		}
+
+		if (!lanServer)
+			lanServer = std::make_unique<LanDiscovery>();
+		std::string product = packages->GetIniValue("system", "IpDrv.UdpBeacon", "BeaconProduct");
+		if (product.empty()) product = "xcomenforcer";
+		lanServer->Start(gamePort, url.Map, product);
+		if (!lanNetServer)
+			lanNetServer = std::make_unique<LanServer>();
+		lanNetServer->Start(gamePort);
+		LogMessage("Listen server started on port " + std::to_string(gamePort)
+			+ " (LAN discovery and game replication enabled)");
 	}
 
 	if (LevelInfo->Game())

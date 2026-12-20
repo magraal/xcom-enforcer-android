@@ -96,7 +96,7 @@ void UInternetLink::Resolve(const std::string& Domain)
 				std::unique_lock<std::mutex> lock2(Mutex);
 				ResolveStatus = (ipv4_address != INADDR_NONE) ? 2 : 3;
 				ResolvedAddr.Addr = ipv4_address;
-				ResolvedAddr.Port = htons(7777);
+				ResolvedAddr.Port = 7777;
 			};
 
 		Thread = std::thread(threadMain);
@@ -111,7 +111,7 @@ std::string UInternetLink::IpAddrToString(const IpAddr& Arg)
 		std::to_string((addr_long & 0x00ff0000) >> 16) + "." +
 		std::to_string((addr_long & 0x0000ff00) >> 8) + "." +
 		std::to_string(addr_long & 0x000000ff) + ":" +
-		std::to_string(ntohs(Arg.Port));
+		std::to_string(Arg.Port);
 }
 
 bool UInternetLink::StringToIpAddr(const std::string& Str, IpAddr& Addr)
@@ -122,8 +122,8 @@ bool UInternetLink::StringToIpAddr(const std::string& Str, IpAddr& Addr)
 	in_addr_t ipv4_address = inet_addr(Str.substr(0, portStart).c_str());
 	Addr.Addr = ipv4_address;
 	if (portStart == std::string::npos)
-		Addr.Port = htons(7777);
+		Addr.Port = 7777;
 	else
-		Addr.Port = htons(std::atoi(Str.substr(portStart + 1).c_str()));
+		Addr.Port = std::atoi(Str.substr(portStart + 1).c_str());
 	return ipv4_address != INADDR_NONE && Addr.Port != 0 && Addr.Port != 0xffff;
 }

@@ -162,17 +162,8 @@ public class GameActivity extends SDLActivity {
             boolean optimize = launchIntent.getBooleanExtra("optimize", true);
             try { nativeSetOptimize(optimize); } catch (Throwable ignored) {}
 
-            // Multiplayer / master server settings.
-            boolean online = launchIntent.getBooleanExtra("onlineBrowser", true);
-            String masterAddr = launchIntent.getStringExtra("masterServerAddress");
-            if (masterAddr == null || masterAddr.isEmpty()) masterAddr =
-                getSharedPreferences("enforcer", MODE_PRIVATE).getString("masterServerAddress", "master.333networks.com");
-            int masterTcp = launchIntent.getIntExtra("masterServerTcpPort", 28900);
-            int udpUplink = launchIntent.getIntExtra("udpUplinkPort", 27900);
-            String gameName = launchIntent.getStringExtra("gameName");
-            if (gameName == null || gameName.isEmpty()) gameName =
-                getSharedPreferences("enforcer", MODE_PRIVATE).getString("gameName", "xcomenforcer");
-            try { updateMultiplayerIni(getGameDir(this), online, masterAddr, masterTcp, udpUplink, gameName); } catch (Throwable ignored) {}
+            // Remove external master server settings from the active .ini files.
+            try { cleanupMultiplayerIni(getGameDir(this)); } catch (Throwable ignored) {}
 
             // LAN launch override.
             String lanMode = launchIntent.getStringExtra("lanMode");
@@ -190,12 +181,7 @@ public class GameActivity extends SDLActivity {
         } else {
             boolean prefOpt = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("optimize", true);
             try { nativeSetOptimize(prefOpt); } catch (Throwable ignored) {}
-            boolean online = getSharedPreferences("enforcer", MODE_PRIVATE).getBoolean("onlineBrowser", true);
-            String masterAddr = getSharedPreferences("enforcer", MODE_PRIVATE).getString("masterServerAddress", "master.333networks.com");
-            int masterTcp = getSharedPreferences("enforcer", MODE_PRIVATE).getInt("masterServerTcpPort", 28900);
-            int udpUplink = getSharedPreferences("enforcer", MODE_PRIVATE).getInt("udpUplinkPort", 27900);
-            String gameName = getSharedPreferences("enforcer", MODE_PRIVATE).getString("gameName", "xcomenforcer");
-            try { updateMultiplayerIni(getGameDir(this), online, masterAddr, masterTcp, udpUplink, gameName); } catch (Throwable ignored) {}
+            try { cleanupMultiplayerIni(getGameDir(this)); } catch (Throwable ignored) {}
         }
 
         String dir = getGameDir(this);
@@ -242,6 +228,16 @@ public class GameActivity extends SDLActivity {
                 multicastLock.setReferenceCounted(false);
                 multicastLock.acquire();
             }
+        } catch (Throwable ignored) { }
+        // Remove the old external master server preferences.
+        try {
+            getSharedPreferences("enforcer", MODE_PRIVATE).edit()
+                .remove("onlineBrowser")
+                .remove("masterServerAddress")
+                .remove("masterServerTcpPort")
+                .remove("udpUplinkPort")
+                .remove("gameName")
+                .apply();
         } catch (Throwable ignored) { }
         // Game-engine rotation: lock landscape here too (the manifest also
         // sets userLandscape), hide the status and navigation bars, and
@@ -389,6 +385,19 @@ public class GameActivity extends SDLActivity {
         super.onDestroy();
     }
 
+    private void acquireMulticastLock() {
+        try {
+            if (multicastLock == null) {
+                WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    multicastLock = wm.createMulticastLock("xcomenforcer");
+                    multicastLock.setReferenceCounted(false);
+                }
+            }
+            if (multicastLock != null && !multicastLock.isHeld()) multicastLock.acquire();
+        } catch (Throwable ignored) { }
+    }
+
     private void releaseMulticastLock() {
         try {
             if (multicastLock != null && multicastLock.isHeld()) {
@@ -411,6 +420,7 @@ public class GameActivity extends SDLActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        acquireMulticastLock();
         // Keep the strict landscape lock after every resume, so the system
         // never rotates or recreates the Activity when auto-rotate is off.
         try { setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE); } catch (Throwable ignored) {}
@@ -525,20 +535,13 @@ public class GameActivity extends SDLActivity {
         return containsFile(system, "Enforcer.u");
     }
 
-    /** Update the active .ini files with multiplayer/master server settings. */
-    public static void updateMultiplayerIni(String gameDir, boolean online,
-            String masterAddr, int masterTcp, int udpUplink, String gameName) {
+    /**
+     * Remove external master server and uplink settings from the active .ini
+     * files. LAN play uses local UDP discovery only, so the in-game browser
+     * never contacts a GameSpy or 333networks master server.
+     */
+    public static void cleanupMultiplayerIni(String gameDir) {
         if (gameDir == null || gameDir.trim().isEmpty()) return;
-        if (masterAddr == null || masterAddr.trim().isEmpty()) masterAddr = "master.333networks.com";
-        else masterAddr = masterAddr.trim();
-        if (gameName == null || gameName.trim().isEmpty()) gameName = "xcomenforcer";
-        else gameName = gameName.trim();
-        if (masterTcp <= 0 || masterTcp > 65535) masterTcp = 28900;
-        if (udpUplink <= 0 || udpUplink > 65535) udpUplink = 27900;
-        // Reject values that could break the ini format.
-        if (masterAddr.contains("\n") || masterAddr.contains("\r") || masterAddr.contains("=")
-                || gameName.contains("\n") || gameName.contains("\r") || gameName.contains("=")) return;
-
         File system = findSubfolder(new File(gameDir), "System");
         if (system == null || !system.isDirectory()) return;
 
@@ -548,8 +551,8 @@ public class GameActivity extends SDLActivity {
             if (iniFile == null || !iniFile.isFile() || !iniFile.canRead()) continue;
             try {
                 String text = readFileText(iniFile);
-                text = applyMultiplayerIni(text, online, masterAddr, masterTcp, udpUplink, gameName);
-                writeFileText(iniFile, text);
+                String cleaned = stripExternalMasterIni(text);
+                if (!cleaned.equals(text)) writeFileText(iniFile, cleaned);
             } catch (Throwable ignored) {
                 // Never let one bad file stop the others or the game.
             }
@@ -614,92 +617,73 @@ public class GameActivity extends SDLActivity {
         }
     }
 
-    private static String applyMultiplayerIni(String text, boolean online,
-            String masterAddr, int masterTcp, int udpUplink, String gameName) {
+    private static String stripExternalMasterIni(String text) {
         if (text == null) text = "";
         String normalized = text.replace("\r\n", "\n").replace("\r", "\n");
         String[] lines = normalized.split("\n", -1);
 
         StringBuilder out = new StringBuilder();
+        boolean inUplink = false;
         boolean inUBrowserAll = false;
-        boolean inIpServerUplink = false;
-        boolean wroteUBrowserFactory = false;
         boolean sawUBrowserAll = false;
-        boolean sawIpServerUplink = false;
+        boolean wroteLanFactory = false;
 
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
             String t = line.trim();
+            String low = t.toLowerCase(java.util.Locale.ROOT);
+
             if (t.startsWith("[") && t.endsWith("]") && t.length() >= 2) {
-                if (inUBrowserAll && !wroteUBrowserFactory) {
-                    appendUbrowserFactory(out, online, masterAddr, masterTcp, gameName);
-                    wroteUBrowserFactory = true;
+                inUBrowserAll = false;
+                String section = t.substring(1, t.length() - 1).trim();
+                inUplink = section.equalsIgnoreCase("IpServer.UdpServerUplink")
+                        || section.equalsIgnoreCase("IPServer.UdpServerUplink");
+                if (!inUplink) {
+                    out.append(line).append("\n");
+                    if (section.equalsIgnoreCase("UBrowserAll")) {
+                        inUBrowserAll = true;
+                        sawUBrowserAll = true;
+                        wroteLanFactory = true;
+                        out.append("ListFactories[0]=UBrowser.UBrowserLocalFact,BeaconProduct=xcomenforcer\n");
+                    }
                 }
-                String s = t.substring(1, t.length() - 1).trim();
-                inUBrowserAll = s.equalsIgnoreCase("UBrowserAll");
-                inIpServerUplink = s.equalsIgnoreCase("IpServer.UdpServerUplink");
-                if (inUBrowserAll) sawUBrowserAll = true;
-                if (inIpServerUplink) sawIpServerUplink = true;
-                out.append(line).append("\n");
                 continue;
             }
-            if (inUBrowserAll && t.toLowerCase().startsWith("listfactories[0]")) {
-                appendUbrowserFactory(out, online, masterAddr, masterTcp, gameName);
-                wroteUBrowserFactory = true;
+            if (inUplink) {
+                // Drop the whole external uplink section.
                 continue;
             }
-            if (inIpServerUplink) {
-                String low = t.toLowerCase();
-                if (low.startsWith("masterserveraddress=")) {
-                    out.append("MasterServerAddress=").append(masterAddr).append("\n");
-                    continue;
+            if (inUBrowserAll && low.startsWith("listfactories[")) {
+                // Replace every master server factory with a local LAN factory.
+                if (!wroteLanFactory) {
+                    out.append("ListFactories[0]=UBrowser.UBrowserLocalFact,BeaconProduct=xcomenforcer\n");
+                    wroteLanFactory = true;
                 }
-                if (low.startsWith("masterserverport=") || low.startsWith("masterservertcpport=")) {
-                    out.append("MasterServerPort=").append(udpUplink).append("\n");
-                    continue;
-                }
-                if (low.startsWith("gamename=")) {
-                    out.append("GameName=").append(gameName).append("\n");
-                    continue;
-                }
+                continue;
+            }
+            // Drop any other reference to external master servers or uplinks.
+            if (low.contains("333networks") || low.contains("gamespy")
+                    || low.contains("ubrowsergspyfact") || low.contains("udpserveruplink")
+                    || low.contains("masterserveraddress")) {
+                continue;
             }
             out.append(line).append("\n");
         }
 
-        if (inUBrowserAll && !wroteUBrowserFactory) {
-            appendUbrowserFactory(out, online, masterAddr, masterTcp, gameName);
-            wroteUBrowserFactory = true;
-        }
-
-        String result = out.toString();
-
-        StringBuilder append = new StringBuilder();
         if (!sawUBrowserAll) {
-            append.append("\n[UBrowserAll]\n");
-            appendUbrowserFactory(append, online, masterAddr, masterTcp, gameName);
-            append.append("bHidden=True\n");
-            append.append("bFallbackFactories=True\n");
+            out.append("\n[UBrowserAll]\n");
+            out.append("ListFactories[0]=UBrowser.UBrowserLocalFact,BeaconProduct=xcomenforcer\n");
+            out.append("bHidden=True\n");
         }
-        if (!sawIpServerUplink) {
-            append.append("\n[IpServer.UdpServerUplink]\n");
-            append.append("MasterServerAddress=").append(masterAddr).append("\n");
-            append.append("MasterServerPort=").append(udpUplink).append("\n");
-            append.append("GameName=").append(gameName).append("\n");
-        }
-        if (append.length() > 0) {
-            result = result.trim() + "\n" + append.toString();
+
+        // Make sure the LAN tab keeps its local beacon factory.
+        String result = out.toString();
+        if (!result.toLowerCase(java.util.Locale.ROOT).contains("[ubrowserlan]")) {
+            result = result.trim() + "\n\n[UBrowserLAN]\n"
+                    + "ListFactories[0]=UBrowser.UBrowserLocalFact,BeaconProduct=xcomenforcer\n"
+                    + "URLAppend=?LAN\nAutoRefreshTime=10\nbNoAutoSort=True\n";
         }
         return result;
-    }
-
-    private static void appendUbrowserFactory(StringBuilder out, boolean online, String masterAddr, int masterTcp, String gameName) {
-        if (online) {
-            out.append("ListFactories[0]=UBrowser.UBrowserGSpyFact,MasterServerAddress=")
-               .append(masterAddr).append(",MasterServerTCPPort=").append(masterTcp)
-               .append(",Region=0,GameName=").append(gameName).append("\n");
-        } else {
-            out.append("ListFactories[0]=\n");
-        }
     }
 
     /** True when a file with the given name exists in the folder (any case). */

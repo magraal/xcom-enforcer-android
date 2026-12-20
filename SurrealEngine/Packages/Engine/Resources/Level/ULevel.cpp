@@ -7,6 +7,7 @@
 #include "Packages/Engine/Resources/Level/UModel.h"
 #include "Packages/Engine/UViewport.h"
 #include "Engine.h"
+#include "LanNet.h"
 #include <cstdlib>
 #include <string>
 #include "VM/ScriptCall.h"
@@ -150,6 +151,9 @@ void ULevel::Save(PackageStreamWriter* stream)
 void ULevel::TickActor(float elapsed, UActor* actor)
 {
 	if (!actor)
+		return;
+
+	if (engine && engine->lanClient && engine->lanClient->ShouldSkipActorTick(actor))
 		return;
 
 	// Already ticked this?
