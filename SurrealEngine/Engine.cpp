@@ -2183,9 +2183,32 @@ std::string Engine::ConsoleCommand(UObject* context, const std::string& commandl
 	}
 	else if (command == "playbink")
 	{
-		// X-COM: Enforcer plays .bik cutscenes via playbink. The port has
-		// no Bink decoder, so skip the file but keep the game flowing.
-		LogMessage("Cutscene: playbink skipped (no Bink decoder): " + commandline);
+		// X-COM: Enforcer plays .bik cutscenes via playbink. The port has no
+		// Bink decoder, so try an AVI with the same base name; otherwise skip
+		// the file but keep the game flowing.
+		std::string requested = args.size() > 1 ? args[1] : std::string{};
+		std::string resolved = packages->GetVideoFilename(requested);
+		std::string aviResolved;
+		if (!resolved.empty())
+		{
+			// If the resolved file is a .bik, look for a sibling .avi.
+			std::string base = fs::path(resolved).stem().string();
+			std::string folder = fs::path(resolved).parent_path().string();
+			for (const char* ext : { ".avi", ".AVI" })
+			{
+				fs::path candidate = fs::path(folder) / (base + ext);
+				std::error_code ec;
+				if (fs::is_regular_file(candidate, ec)) { aviResolved = candidate.string(); break; }
+			}
+		}
+		if (!aviResolved.empty())
+		{
+			LogMessage("Cutscene: playbink mapped to AVI '" + aviResolved + "'");
+			PlayAVI({ "playavi", aviResolved, "N" });
+			return {};
+		}
+		LogMessage("Cutscene: playbink skipped (no Bink decoder, no AVI fallback): " + commandline +
+		           " resolved='" + resolved + "'");
 		return {};
 	}
 	else if (command == "flush")
