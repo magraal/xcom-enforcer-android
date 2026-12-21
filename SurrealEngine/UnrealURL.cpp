@@ -11,9 +11,13 @@ UnrealURL::UnrealURL(const UnrealURL& baseURL, const UnrealURL& nextURL)
 
 	*this = baseURL;
 
-	// Pass options from the nextURL to the base one
-	Map = nextURL.Map;
-	Portal = nextURL.Portal;
+	// A relative travel URL can carry only options (for example "?restart"
+	// or "?game=Enforcer.EnforcerGame"). Keep the base map and portal when
+	// the next URL does not name a new one.
+	if (!nextURL.Map.empty())
+		Map = nextURL.Map;
+	if (!nextURL.Portal.empty())
+		Portal = nextURL.Portal;
 
 	for (auto& option : nextURL.Options)
 		AddOrReplaceOption(option);
@@ -33,40 +37,45 @@ UnrealURL::UnrealURL(std::string urlString)
 	// mapname[/teleporttag][?key1=value1[?key2=value2]...]
 	// Note that the options and the teleport tag can be in arbitrary places, as long as the map name comes first.
 
-	// Trim the url string of whitespaces
+	// Trim the url string of whitespaces and line endings
 	// Fixes the crash during the transition from Temple of Vandora to The Trench in Unreal
 	// Due to the exit teleporter pointing to " trench" (with the whitespace at the beginning)
-	urlString.erase(urlString.find_last_not_of(' ') + 1);
-	urlString.erase(0, urlString.find_first_not_of(' '));
+	const char* trimChars = " \t\r\n\"";
+	size_t last = urlString.find_last_not_of(trimChars);
+	if (last == std::string::npos)
+		urlString.clear();
+	else
+		urlString.erase(last + 1);
+	urlString.erase(0, urlString.find_first_not_of(trimChars));
 
 	size_t mapNamePos = StrTools::find_first_of_any(urlString, "?/#");
 
 	Map = urlString.substr(0, mapNamePos);
+	// Unreal scripts sometimes use Windows separators in map names.
+	for (char& c : Map)
+		if (c == '\\')
+			c = '/';
 
-	if (mapNamePos != std::string::npos)
+	// Parse every option/portal token. The old loop required another separator
+	// to exist after a token and therefore silently dropped the last token
+	// (for example the final ?game= or ?nextmap= option).
+	size_t pos = mapNamePos;
+	while (pos != std::string::npos && pos < urlString.size())
 	{
-		// We need to parse all options individually
-		char paramType = urlString[mapNamePos]; // Can be '/', '#' or '?'
-		std::string allParams = urlString.substr(mapNamePos + 1);
-
-		auto nextParamPos = StrTools::find_first_of_any(allParams, "?/#");
-
-		do
+		char paramType = urlString[pos]; // '/', '#' or '?'
+		size_t begin = pos + 1;
+		size_t next = urlString.find_first_of("?/#", begin);
+		std::string token = urlString.substr(begin, next == std::string::npos ? std::string::npos : next - begin);
+		size_t first = token.find_first_not_of(" \t");
+		if (first != std::string::npos)
 		{
+			token = token.substr(first, token.find_last_not_of(" \t") - first + 1);
 			if (paramType == '#' || paramType == '/')
-				Portal = allParams.substr(0, nextParamPos);
-			else if (paramType == '?')
-			{
-				auto optionStr = allParams.substr(0, nextParamPos);
-				AddOrReplaceOption(optionStr);
-			}
-
-			if (nextParamPos != std::string::npos)
-				paramType = allParams[nextParamPos];
-
-			allParams = allParams.substr(nextParamPos + 1);
-			nextParamPos = StrTools::find_first_of_any(allParams, "?/#");
-		} while (nextParamPos != std::string::npos);
+				Portal = token;
+			else if (paramType == '?' && !token.empty())
+				AddOrReplaceOption(token);
+		}
+		pos = next;
 	}
 }
 

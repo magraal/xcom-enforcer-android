@@ -7,6 +7,10 @@
 #include "PackageWriter.h"
 #include "Utils/File.h"
 #include "Utils/StrTools.h"
+#include "Utils/Logger.h"
+#include <sstream>
+#include <cctype>
+#include <algorithm>
 #include "VM/NativeFunc.h"
 #include "Packages/ConSys/UConAudioList.h"
 #include "Packages/ConSys/UConCamera.h"
@@ -367,45 +371,163 @@ Package* PackageManager::GetPackage(const NameString& name)
 	return package.get();
 }
 
+static std::string LowercaseTrim(const std::string& text)
+{
+	std::string result = text;
+	while (!result.empty() && (result.front() == ' ' || result.front() == '\t' || result.front() == '\r' || result.front() == '\n' || result.front() == '"'))
+		result.erase(result.begin());
+	while (!result.empty() && (result.back() == ' ' || result.back() == '\t' || result.back() == '\r' || result.back() == '\n' || result.back() == '"'))
+		result.pop_back();
+	for (char& c : result)
+		c = (char)std::tolower((unsigned char)c);
+	return result;
+}
+
+std::string PackageManager::ResolveMapPath(const std::string& path)
+{
+	std::string clean = path;
+	while (!clean.empty() && (clean.front() == ' ' || clean.front() == '\t' || clean.front() == '\r' || clean.front() == '\n' || clean.front() == '"'))
+		clean.erase(clean.begin());
+	while (!clean.empty() && (clean.back() == ' ' || clean.back() == '\t' || clean.back() == '\r' || clean.back() == '\n' || clean.back() == '"'))
+		clean.pop_back();
+	size_t cut = clean.find_first_of("?#");
+	if (cut != std::string::npos)
+		clean.resize(cut);
+	for (char& c : clean)
+		if (c == '\\')
+			c = '/';
+	if (clean.empty())
+		return {};
+
+	fs::path requested(clean);
+	std::string requestedFilename = requested.filename().string();
+	std::string ext = GetMapExtension();
+	while (!ext.empty() && (ext.front() == '.' || ext.front() == ' '))
+		ext.erase(ext.begin());
+	const std::string wantedExt = LowercaseTrim(ext.empty() ? "unr" : ext);
+	const std::string wantedStem = LowercaseTrim(requested.stem().string());
+	if (wantedStem.empty())
+		return {};
+
+	auto checkPath = [&](const fs::path& candidate) -> std::string {
+		std::error_code ec;
+		fs::path resolved = ResolvePathCaseInsensitive(candidate);
+		if (fs::exists(resolved, ec) && fs::is_regular_file(resolved, ec))
+			return resolved.string();
+		// The case-insensitive resolver can fail when the file extension has a
+		// different case but the stem is right. Check the directory entries.
+		fs::path parent = resolved.parent_path();
+		if (fs::is_directory(parent, ec))
+		{
+			const std::string wanted = LowercaseTrim(requestedFilename);
+			const bool hadExt = requested.has_extension();
+			const std::string wantedExtLower = wantedExt;
+			for (const auto& entry : fs::directory_iterator(parent, ec))
+			{
+				if (!entry.is_regular_file(ec))
+					continue;
+				const std::string filename = entry.path().filename().string();
+				const std::string lower = LowercaseTrim(filename);
+				if (lower == wanted)
+					return entry.path().string();
+				if (LowercaseTrim(entry.path().stem().string()) == wantedStem &&
+					(!hadExt || LowercaseTrim(entry.path().extension().string()).substr(1) == wantedExtLower ||
+					 LowercaseTrim(entry.path().extension().string()) == "." + wantedExtLower))
+					return entry.path().string();
+			}
+		}
+		return {};
+	};
+
+	// 1. Check the known map list first. It holds the real file names from disk.
+	for (const std::string& mapName : maps)
+	{
+		if (LowercaseTrim(fs::path(mapName).stem().string()) != wantedStem)
+			continue;
+		for (const std::string& folder : mapFolders)
+		{
+			std::string found = checkPath(fs::path(folder) / mapName);
+			if (!found.empty())
+				return found;
+		}
+	}
+
+	// 2. Check explicit paths and likely directory locations.
+	Array<fs::path> folders;
+	if (requested.has_parent_path())
+	{
+		folders.push_back(requested);
+		if (requested.is_relative())
+		{
+			folders.push_back(ResolvePathCaseInsensitive(gameRootFolderPath / "Maps") / requested);
+			folders.push_back(ResolvePathCaseInsensitive(gameSystemFolderPath) / requested);
+			folders.push_back(gameRootFolderPath / requested);
+		}
+	}
+	for (const std::string& folder : mapFolders)
+		folders.push_back(fs::path(folder) / requestedFilename);
+	folders.push_back(ResolvePathCaseInsensitive(gameRootFolderPath / "Maps") / requestedFilename);
+	folders.push_back(ResolvePathCaseInsensitive(gameSystemFolderPath) / requestedFilename);
+	folders.push_back(gameRootFolderPath / requestedFilename);
+	folders.push_back(fs::path(requestedFilename));
+
+	// Try the requested extension first, then common Unreal map extensions.
+	for (const auto& candidate : folders)
+	{
+		std::string found = checkPath(candidate);
+		if (!found.empty())
+			return found;
+		if (!requestedFilename.empty())
+		{
+			fs::path withExt = candidate;
+							withExt.replace_filename(fs::path(requestedFilename).stem().string() + "." + wantedExt);
+			found = checkPath(withExt);
+			if (!found.empty())
+				return found;
+		}
+	}
+
+	// 3. Last chance: scan the map folders for the stem and any map extension.
+	for (const std::string& folder : mapFolders)
+	{
+		std::error_code ec;
+		if (!fs::is_directory(folder, ec))
+			continue;
+		std::string fallback;
+		for (const auto& entry : fs::directory_iterator(folder, ec))
+		{
+			if (!entry.is_regular_file(ec))
+				continue;
+			if (LowercaseTrim(entry.path().stem().string()) != wantedStem)
+				continue;
+			const std::string entryExt = LowercaseTrim(entry.path().extension().string());
+			if (entryExt == "." + wantedExt)
+				return entry.path().string();
+			if ((entryExt == ".xcm" || entryExt == ".unr" || entryExt == ".unreal") && fallback.empty())
+				fallback = entry.path().string();
+		}
+		if (!fallback.empty())
+			return fallback;
+	}
+	return {};
+}
+
 Package* PackageManager::LoadMap(const std::string& path)
 {
-	const auto mapPath = convert_path_separators(path);
-
-	auto mapFilename = mapPath.filename();
-
-	if (!mapFilename.has_extension())
-		mapFilename.replace_extension(GetMapExtension());
-
-	// Check if the map is in the map list
-	for (auto& mapName : maps)
+	std::string resolved = ResolveMapPath(path);
+	auto mapFilename = fs::path(path).filename();
+	std::ostringstream logline;
+	logline << "MapResolve: request='" << path << "' resolvedPath='" << resolved
+		<< "' found=" << (resolved.empty() ? 0 : 1);
+	LogMessage(logline.str());
+	if (resolved.empty())
 	{
-		if (StrTools::equals_ignore_case(mapName, mapFilename.string()))
-			mapFilename.replace_filename(mapName); // Workaround against case sensitivity problems under Linux.
+		std::string message = "Map not found: requested '" + path + "'. Searched Maps folder " + ResolvePathCaseInsensitive(gameRootFolderPath / "Maps").string();
+		LogErrorToLogcat(message);
+		Exception::Throw(message);
 	}
-
-	// Check the map name against the map folders we know
-	// This should work if path only contains the map name and not any "."s or ".."s
-	for (auto& folder : mapFolders)
-	{
-		auto finalPath = ResolvePathCaseInsensitive(fs::path(folder) / mapFilename);
-		if (fs::exists(finalPath))
-			return GC::Alloc<Package>(this, mapFilename.stem().string(), finalPath.string());
-	}
-
-	// Path is relative to the Maps folder?
-	// Or is it relative to the package requesting the map load?
-	// Or is it relative to the previous map?
-	//
-	// Only one of the above is most likely true. Let's begin with assuming its relative to the Maps folder.
-	const auto mapsFolder = ResolvePathCaseInsensitive(gameRootFolderPath / "Maps");
-
-	auto absolute_path = ResolvePathCaseInsensitive((mapsFolder / mapPath).lexically_normal());
-
-	// Add the file extension if it is missing
-	if (!absolute_path.has_extension())
-		absolute_path.replace_extension(GetMapExtension());
-
-	return GC::Alloc<Package>(this, mapFilename.stem().string(), absolute_path.string());
+	fs::path resolvedPath(resolved);
+	return GC::Alloc<Package>(this, resolvedPath.stem().string(), resolved);
 }
 
 void PackageManager::UnloadPackage(Package* package)
@@ -553,22 +675,60 @@ void PackageManager::ScanPaths()
 		finalPath = ResolvePathCaseInsensitive(finalPath);
 
 		// Add map folders in a separate list, so ScanForMaps() can use them
-		if (filename.string() == "*." + GetMapExtension())
+		if (StrTools::equals_ignore_case(filename.string(), "*." + GetMapExtension()) ||
+			StrTools::equals_ignore_case(filename.string(), "*." + GetMapExtension() + "/*"))
 			mapFolders.push_back(finalPath.string());
 
 		ScanFolder(finalPath.string(), filename.string());
 	}
 
-	if (IsKlingonHonorGuard())
+	// Make sure the Maps folder is scanned even when the ini lists a different
+	// map extension or omits the path.
 	{
-		for (const auto& dir_entry: fs::directory_iterator{gameSystemFolderPath})
+		const auto mapsFolder = ResolvePathCaseInsensitive(gameRootFolderPath / "Maps");
+		std::error_code ec;
+		if (fs::is_directory(mapsFolder, ec))
 		{
-			if (dir_entry.is_regular_file() && NameString(dir_entry.path().extension().string()) == ".avi")
+			const std::string mapsStr = mapsFolder.string();
+			bool have = false;
+			for (const auto& f : mapFolders)
+				if (fs::equivalent(f, mapsStr, ec))
+					have = true;
+			if (!have)
+				mapFolders.push_back(mapsStr);
+		}
+	}
+
+	// Index video files from the usual Enforcer/Unreal folders. The old code
+	// did this only for Klingon Honor Guard, so Enforcer movie calls failed.
+	{
+		Array<fs::path> videoFolders;
+		videoFolders.push_back(gameSystemFolderPath);
+		videoFolders.push_back(gameRootFolderPath);
+		for (const char* name : { "Movies", "Videos", "Video", "Movies/PAL", "Movies/NTSC" })
+		{
+			auto dir = ResolvePathCaseInsensitive(gameRootFolderPath / name);
+			std::error_code ec;
+			if (fs::is_directory(dir, ec))
+				videoFolders.push_back(dir);
+		}
+		std::error_code ec;
+		for (const auto& dir : videoFolders)
+		{
+			if (!fs::is_directory(dir, ec))
+				continue;
+			for (const auto& dir_entry : fs::directory_iterator(dir, ec))
 			{
+				if (!dir_entry.is_regular_file(ec))
+					continue;
+				const std::string ext = LowercaseTrim(dir_entry.path().extension().string());
+				if (ext != ".avi" && ext != ".bik" && ext != ".mpg" && ext != ".mpeg")
+					continue;
 				auto fileName = dir_entry.path().filename();
-				aviFilenames[NameString(fileName.string())] = (gameSystemFolderPath / fileName).string();
+				aviFilenames[NameString(LowercaseTrim(fileName.string()))] = dir_entry.path().string();
 			}
 		}
+		LogMessage("MovieScan: indexed " + std::to_string(aviFilenames.size()) + " video files");
 	}
 }
 
@@ -592,11 +752,58 @@ void PackageManager::ScanSaveInfos()
 
 std::string PackageManager::GetVideoFilename(const std::string& name)
 {
-	NameString filename = name;
-	auto it = aviFilenames.find(name);
-	if (it == aviFilenames.end())
+	std::string requested = name;
+	while (!requested.empty() && (requested.front() == ' ' || requested.front() == '\t' || requested.front() == '"'))
+		requested.erase(requested.begin());
+	while (!requested.empty() && (requested.back() == ' ' || requested.back() == '\t' || requested.back() == '"'))
+		requested.pop_back();
+	if (requested.empty())
+	{
+		LogErrorToLogcat("Movie: empty video filename requested");
 		return {};
-	return it->second;
+	}
+	// Strip any directory part that the script may have included.
+	size_t slash = requested.find_last_of("/\\");
+	if (slash != std::string::npos)
+		requested = requested.substr(slash + 1);
+	std::string lower = LowercaseTrim(requested);
+	auto it = aviFilenames.find(lower);
+	if (it == aviFilenames.end() && fs::path(lower).extension().empty())
+		it = aviFilenames.find(lower + ".avi");
+	if (it != aviFilenames.end())
+	{
+		LogMessage("Movie: requested='" + requested + "' resolvedPath='" + it->second + "'");
+		return it->second;
+	}
+
+	// Last chance: look in the game folders directly, case-insensitively.
+	Array<fs::path> folders;
+	folders.push_back(gameSystemFolderPath);
+	folders.push_back(gameRootFolderPath);
+	for (const char* dirName : { "Movies", "Videos", "Video" })
+		folders.push_back(ResolvePathCaseInsensitive(gameRootFolderPath / dirName));
+	const std::string wanted = lower;
+	const std::string wantedExt = fs::path(wanted).extension().empty() ? wanted + ".avi" : wanted;
+	for (const auto& folder : folders)
+	{
+		std::error_code ec;
+		if (!fs::is_directory(folder, ec))
+			continue;
+		for (const auto& entry : fs::directory_iterator(folder, ec))
+		{
+			if (!entry.is_regular_file(ec))
+				continue;
+			const std::string entryName = LowercaseTrim(entry.path().filename().string());
+			if (entryName == wanted || entryName == wantedExt)
+			{
+				LogMessage("Movie: requested='" + requested + "' resolvedPath='" + entry.path().string() + "'");
+				return entry.path().string();
+			}
+		}
+	}
+
+	LogErrorToLogcat("Movie: file not found for '" + requested + "' (searched System, root, Movies, Videos)");
+	return {};
 }
 
 Array<NameString> PackageManager::GetPackageNames() const
@@ -890,6 +1097,14 @@ void PackageManager::LoadFileExtensions()
 	const auto systemIni = GetSystemIniFile();
 
 	mapExtension = systemIni->GetValue("URL", "MapExt", "unr");
+	while (!mapExtension.empty() && (mapExtension.front() == '.' || mapExtension.front() == ' ' || mapExtension.front() == '"'))
+		mapExtension.erase(mapExtension.begin());
+	while (!mapExtension.empty() && (mapExtension.back() == ' ' || mapExtension.back() == '\t' || mapExtension.back() == '\r' || mapExtension.back() == '\n' || mapExtension.back() == '"'))
+		mapExtension.pop_back();
+	for (char& c : mapExtension)
+		c = (char)std::tolower((unsigned char)c);
+	if (mapExtension.empty())
+		mapExtension = "unr";
 	saveExtension = systemIni->GetValue("URL", "SaveExt", "usa");
 	languageExtension = systemIni->GetValue("Engine.Engine", "Language", "int");
 }

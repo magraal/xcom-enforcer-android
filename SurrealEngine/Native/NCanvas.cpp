@@ -8,7 +8,39 @@
 #include "Packages/Engine/Actors/UActor.h"
 #include "Packages/Engine/UCanvas.h"
 #include "Packages/Engine/UClient.h"
+#include "Packages/Engine/Resources/UFont.h"
 #include "Render/RenderSubsystem.h"
+
+static UFont* ResolveCanvasFont(UCanvas* canvas)
+{
+	if (!canvas)
+		return nullptr;
+	if (canvas->Font())
+		return canvas->Font();
+	UFont* font = canvas->SmallFont();
+	if (!font) font = canvas->MedFont();
+	if (!font) font = canvas->LargeFont();
+	if (!font) font = canvas->BigFont();
+	if (!font && engine)
+	{
+		engine->InitializeCanvasFonts();
+		font = canvas->SmallFont();
+		if (!font) font = canvas->MedFont();
+		if (!font) font = canvas->LargeFont();
+		if (!font) font = canvas->BigFont();
+	}
+	if (font)
+	{
+		canvas->Font() = font;
+		static bool fallbackLogged = false;
+		if (!fallbackLogged)
+		{
+			fallbackLogged = true;
+			LogMessage("Canvas: Font was null, using fallback font '" + font->Name.ToString() + "'");
+		}
+	}
+	return font;
+}
 
 #ifdef _MSC_VER
 #pragma warning(disable: 4244) // warning C4244: 'argument': conversion from 'float' to 'int', possible loss of data
@@ -99,8 +131,10 @@ void NCanvas::DrawText(UObject* Self, const std::string& Text, std::optional<boo
 	bool newline = CR ? *CR : true;
 
 	if (!font)
+		ResolveCanvasFont(SelfCanvas);
+	if (!font)
 	{
-		LogMessage("Canvas.DrawText: font is null, text skipped: " + Text);
+		LogMessage("ScoreBoard: Canvas.DrawText skipped, font is null, text: " + Text);
 		return;
 	}
 
@@ -148,8 +182,10 @@ void NCanvas::DrawTextClipped(UObject* Self, const std::string& Text, std::optio
 	bool checkHotKey = bCheckHotKey && *bCheckHotKey;
 
 	if (!font)
+		ResolveCanvasFont(SelfCanvas);
+	if (!font)
 	{
-		LogMessage("Canvas.DrawTextClipped: font is null, text skipped: " + Text);
+		LogMessage("ScoreBoard: Canvas.DrawTextClipped skipped, font is null, text: " + Text);
 		return;
 	}
 
@@ -262,22 +298,27 @@ void NCanvas::StrLen(UObject* Self, const std::string& String, float& XL, float&
 	float& spaceX = SelfCanvas->SpaceX();
 	float& spaceY = SelfCanvas->SpaceY();
 	uint8_t& style = SelfCanvas->Style();
+	(void)style;
 
-	if (style != 0)
-	{
-		float curX = 0.0f;
-		float curY = 0.0f;
-		float curXL = 0.0f;
-		float curYL = 0.0f;
-		engine->render->DrawText(font, vec4(1.0f), orgX, orgY, curX, curY, curXL, curYL, false, String, 0, center, spaceX, spaceY, clipX, clipY, true);
-		XL = curXL;
-		YL = curYL;
-	}
-	else
+	if (!font)
+		ResolveCanvasFont(SelfCanvas);
+	if (!font)
 	{
 		XL = 0.0f;
 		YL = 0.0f;
+		return;
 	}
+
+	// StrLen/TextSize must always return the real width, independent of
+	// Canvas.Style. Returning 0 for Style 0 broke tally row layout and
+	// right-aligned statistics.
+	float curX = 0.0f;
+	float curY = 0.0f;
+	float curXL = 0.0f;
+	float curYL = 0.0f;
+	engine->render->DrawText(font, vec4(1.0f), orgX, orgY, curX, curY, curXL, curYL, false, String, 0, center, spaceX, spaceY, clipX, clipY, true);
+	XL = curXL;
+	YL = curYL;
 }
 
 void NCanvas::StrLen_219(UObject* Self, const std::string& Text, int NumChars, int StartIndex, int& XL, int& YL)
@@ -295,7 +336,10 @@ void NCanvas::TextSize(UObject* Self, const std::string& String, float& XL, floa
 	UFont*& font = SelfCanvas->Font();
 
 	if (!font)
+		ResolveCanvasFont(SelfCanvas);
+	if (!font)
 	{
+		LogMessage("ScoreBoard: Canvas.TextSize skipped, font is null, text: " + String);
 		XL = 0.0f;
 		YL = 0.0f;
 		return;

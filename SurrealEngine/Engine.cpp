@@ -70,6 +70,41 @@ extern bool GLogCollisionBlocks;
 
 Engine* engine = nullptr;
 
+static std::string LowerTrimCopy(const std::string& text)
+{
+	std::string result = text;
+	size_t first = result.find_first_not_of(" \t\r\n\"");
+	if (first == std::string::npos)
+		return {};
+	size_t last = result.find_last_not_of(" \t\r\n\"");
+	result = result.substr(first, last - first + 1);
+	for (char& c : result)
+		c = (char)std::tolower((unsigned char)c);
+	return result;
+}
+
+static std::string MapStemKey(const std::string& map)
+{
+	std::string s = map;
+	size_t cut = s.find_first_of("?#");
+	if (cut != std::string::npos)
+		s.resize(cut);
+	for (char& c : s)
+		if (c == '\\')
+			c = '/';
+	return LowerTrimCopy(fs::path(s).stem().string());
+}
+
+static bool IsMapExtensionText(const std::string& text, const std::string& ext)
+{
+	const std::string lowerText = LowerTrimCopy(text);
+	const std::string lowerExt = LowerTrimCopy(ext);
+	if (lowerExt.empty())
+		return false;
+	const std::string withDot = "." + lowerExt;
+	return lowerText.size() >= withDot.size() && lowerText.compare(lowerText.size() - withDot.size(), withDot.size(), withDot) == 0;
+}
+
 Engine::Engine(GameLaunchInfo launchinfo) : LaunchInfo(launchinfo)
 {
 	engine = this;
@@ -113,6 +148,197 @@ Engine::Engine(GameLaunchInfo launchinfo) : LaunchInfo(launchinfo)
 	console->Viewport() = viewport;
 	canvas->Viewport() = viewport;
 	viewport->Console() = console;
+
+	InitializeCanvasFonts();
+}
+
+void Engine::InitializeCanvasFonts()
+{
+	if (!canvas || !packages)
+		return;
+	Array<UFont*> fonts;
+	try
+	{
+		auto enginepkg = packages->GetPackage("Engine");
+		if (enginepkg)
+			fonts = enginepkg->GetAllObjects<UFont>();
+	}
+	catch (const std::exception& e)
+	{
+		LogMessage(std::string("FontInit: could not enumerate Engine fonts: ") + e.what());
+		return;
+	}
+
+	std::string fontNames;
+	for (UFont* f : fonts)
+	{
+		if (!f)
+			continue;
+		if (!fontNames.empty())
+			fontNames += ",";
+		fontNames += f->Name.ToString();
+	}
+	auto findFont = [&](std::initializer_list<const char*> names) -> UFont* {
+		for (const char* wanted : names)
+			for (UFont* f : fonts)
+				if (f && StrTools::equals_ignore_case(f->Name.ToString(), wanted))
+					return f;
+		return nullptr;
+	};
+	auto findFontContaining = [&](const char* part) -> UFont* {
+		const std::string lowered = LowerTrimCopy(part);
+		for (UFont* f : fonts)
+			if (f && LowerTrimCopy(f->Name.ToString()).find(lowered) != std::string::npos)
+				return f;
+		return nullptr;
+	};
+
+	UFont* small = canvas->SmallFont();
+	UFont* med = canvas->MedFont();
+	UFont* large = canvas->LargeFont();
+	UFont* big = canvas->BigFont();
+	UFont* any = fonts.empty() ? nullptr : fonts.front();
+	if (!small) small = findFont({ "SmallFont", "Small", "TinyFont", "Tiny" });
+	if (!med) med = findFont({ "MedFont", "MediumFont", "Medium", "SmallFont" });
+	if (!large) large = findFont({ "LargeFont", "Large", "BigFont", "MedFont" });
+	if (!big) big = findFont({ "BigFont", "Big", "LargeFont", "Large" });
+	if (!small) small = findFontContaining("small");
+	if (!med) med = findFontContaining("med");
+	if (!large) large = findFontContaining("large");
+	if (!big) big = findFontContaining("big");
+	if (!small) small = any;
+	if (!med) med = small;
+	if (!large) large = med;
+	if (!big) big = large;
+	if (!canvas->SmallFont()) canvas->SmallFont() = small;
+	if (!canvas->MedFont()) canvas->MedFont() = med;
+	if (!canvas->LargeFont()) canvas->LargeFont() = large;
+	if (!canvas->BigFont()) canvas->BigFont() = big;
+	if (!canvas->Font()) canvas->Font() = small ? small : med ? med : any;
+
+	LogMessage("FontScan: Engine fonts=[" + fontNames + "]");
+	LogMessage("FontInit: Small=" + (small ? small->Name.ToString() : std::string("None")) +
+		" Med=" + (med ? med->Name.ToString() : std::string("None")) +
+		" Large=" + (large ? large->Name.ToString() : std::string("None")) +
+		" Big=" + (big ? big->Name.ToString() : std::string("None")) +
+		" Font=" + (canvas->Font() ? canvas->Font()->Name.ToString() : std::string("None")));
+}
+
+void Engine::OnTravelScriptError(const std::string& functionName, const std::string& instanceName, const std::string& message)
+{
+	LogErrorToLogcat("Tally: Script error in " + functionName + " (" + instanceName + "): " + message);
+	const std::string lower = LowerTrimCopy(functionName);
+	const bool travelCritical =
+		lower.find("tally") != std::string::npos ||
+		lower.find("endgame") != std::string::npos ||
+		lower.find("servertravel") != std::string::npos ||
+		lower.find("switchlevel") != std::string::npos ||
+		lower.find("processservertravel") != std::string::npos;
+	if (travelCritical && LevelInfo && LevelInfo->NextURL().empty() && !pendingCampaignAdvance)
+	{
+		pendingCampaignAdvance = true;
+		pendingCampaignAdvanceAt = TotalTime + 1.5;
+		pendingCampaignReason = "script error in " + functionName;
+		LogMessage("Travel: scheduled campaign advance recovery after 1.5s (" + pendingCampaignReason + ")");
+	}
+}
+
+std::string Engine::GetNextCampaignMap(const std::string& currentMap) const
+{
+	if (!packages)
+		return {};
+	const std::string current = MapStemKey(currentMap);
+	std::vector<std::pair<int, std::string>> numbered;
+	std::vector<std::string> allMaps;
+	for (const std::string& map : packages->GetMaps())
+	{
+		std::string stem = fs::path(map).stem().string();
+		std::string key = LowerTrimCopy(stem);
+		allMaps.push_back(stem);
+		if (key.size() > 3 && key.compare(0, 3, "map") == 0)
+		{
+			bool digits = true;
+			for (size_t i = 3; i < key.size(); i++)
+				if (key[i] < '0' || key[i] > '9') { digits = false; break; }
+			if (digits)
+			{
+				int num = std::atoi(key.c_str() + 3);
+				numbered.push_back({ num, stem });
+			}
+		}
+	}
+	std::sort(numbered.begin(), numbered.end(), [](const auto& a, const auto& b) {
+		if (a.first != b.first) return a.first < b.first;
+		return LowerTrimCopy(a.second) < LowerTrimCopy(b.second);
+	});
+	numbered.erase(std::unique(numbered.begin(), numbered.end(), [](const auto& a, const auto& b) {
+		return a.first == b.first;
+	}), numbered.end());
+
+	for (size_t i = 0; i < numbered.size(); i++)
+	{
+		if (LowerTrimCopy(numbered[i].second) == current)
+		{
+			if (i + 1 < numbered.size())
+				return numbered[i + 1].second;
+			return {};
+		}
+	}
+	if (current.empty() && !numbered.empty())
+		return numbered.front().second;
+
+	std::sort(allMaps.begin(), allMaps.end(), [](const std::string& a, const std::string& b) {
+		return LowerTrimCopy(a) < LowerTrimCopy(b);
+	});
+	for (size_t i = 0; i < allMaps.size(); i++)
+	{
+		if (LowerTrimCopy(allMaps[i]) == current)
+			return (i + 1 < allMaps.size()) ? allMaps[i + 1] : std::string();
+	}
+	return {};
+}
+
+bool Engine::TransitionToMap(const UnrealURL& target, const std::map<std::string, std::string>& travelInfo, const std::string& source)
+{
+	if (!packages)
+		return false;
+	std::string resolved = target.Map.empty() ? std::string() : packages->ResolveMapPath(target.Map);
+	LogMessage("Travel: transition source=" + source + " current='" + CurrentMapLabel +
+		"' targetURL='" + target.ToString() + "' targetMap='" + target.Map +
+		"' resolvedPath='" + resolved + "' options='" + target.GetOptions() + "'");
+	if (resolved.empty())
+	{
+		LogErrorToLogcat("Travel: map not found source=" + source + " current='" + CurrentMapLabel +
+			"' target='" + target.Map + "' resolvedPath='' fallback=keep_current");
+		return false;
+	}
+
+	UnrealURL previousURL = LevelInfo ? LevelInfo->URL : UnrealURL();
+	std::map<std::string, std::string> previousTravel = Level ? Level->TravelInfo : std::map<std::string, std::string>{};
+	try
+	{
+		LoadMap(target, travelInfo);
+		LoginPlayer();
+		return true;
+	}
+	catch (const std::exception& e)
+	{
+		Frame::Resume();
+		Frame::ExceptionText.clear();
+		LogErrorToLogcat("Travel: load failed source=" + source + " current='" + CurrentMapLabel +
+			"' target='" + target.Map + "' resolvedPath='" + resolved + "' error=" + e.what() + " fallback=reload_current");
+		try
+		{
+			LoadMap(previousURL, previousTravel);
+			LoginPlayer();
+			LogMessage("Travel: fallback reloaded current map '" + CurrentMapLabel + "'");
+		}
+		catch (const std::exception& e2)
+		{
+			LogErrorToLogcat(std::string("Travel: fallback reload failed: ") + e2.what());
+		}
+		return false;
+	}
 }
 
 Engine::~Engine()
@@ -276,10 +502,19 @@ void Engine::Run()
 		// Do NOT pause this Tick event otherwise some messages will stay on screen forever.
 		CallEvent(console, EventName::Tick, { ExpressionValue::FloatValue(levelElapsed) });
 
-		if (EntryLevel && EntryLevel != Level)
-			EntryLevel->Tick(entryLevelElapsed, m_GamePaused);
-		if (Level)
-			Level->Tick(levelElapsed, m_GamePaused);
+		try
+		{
+			if (EntryLevel && EntryLevel != Level)
+				EntryLevel->Tick(entryLevelElapsed, m_GamePaused);
+			if (Level)
+				Level->Tick(levelElapsed, m_GamePaused);
+		}
+		catch (const std::exception& e)
+		{
+			Frame::Resume();
+			Frame::ExceptionText.clear();
+			LogErrorToLogcat(std::string("Tally: Level.Tick script error: ") + e.what());
+		}
 
 		if (lanServer)
 			lanServer->Tick();
@@ -302,6 +537,29 @@ void Engine::Run()
 			if (playerPawn->ViewTarget())
 				cameraSource = playerPawn->ViewTarget();
 		}
+		{
+			static UActor* lastViewTarget = nullptr;
+			static UActor* lastCameraActor = nullptr;
+			static bool lastBehindView = false;
+			static std::string lastViewTargetName;
+			UActor* currentViewTarget = nullptr;
+			bool currentBehindView = false;
+			auto viewportPawn = UObject::TryCast<UPlayerPawn>(viewport->Actor());
+			if (viewportPawn)
+			{
+				currentViewTarget = viewportPawn->ViewTarget();
+				currentBehindView = viewportPawn->bBehindView();
+			}
+			std::string viewTargetName = currentViewTarget ? (UObject::GetUClassFullName(currentViewTarget).ToString() + "." + currentViewTarget->Name.ToString()) : std::string("None");
+			if (currentViewTarget != lastViewTarget || currentBehindView != lastBehindView || viewTargetName != lastViewTargetName)
+			{
+				LogMessage("Cutscene: ViewTarget changed current='" + CurrentMapLabel + "' old='" + lastViewTargetName +
+					"' new='" + viewTargetName + "' bBehindView=" + (currentBehindView ? "1" : "0"));
+				lastViewTarget = currentViewTarget;
+				lastBehindView = currentBehindView;
+				lastViewTargetName = viewTargetName;
+			}
+		}
 		if (funcPlayerCalcView)
 		{
 			vecprop->Struct = UObject::Cast<UStructProperty>(funcPlayerCalcView->Properties[1])->Struct;
@@ -310,16 +568,35 @@ void Engine::Run()
 			CameraLocation = CameraActor ? CameraActor->Location() : vec3(0.0f);
 			CameraRotation = CameraActor ? CameraActor->Rotation() : Rotator(0, 0, 0);
 			CameraFovAngle = (CameraActor && CameraActor->IsA("Pawn")) ? UObject::Cast<UPawn>(CameraActor)->FovAngle() : (viewport->Actor() ? viewport->Actor()->FovAngle() : CameraFovAngle);
-			CallEvent(viewport->Actor(), EventName::PlayerCalcView, {
-				ExpressionValue::Variable(&CameraActor, objprop),
-				ExpressionValue::Variable(&CameraLocation, vecprop),
-				ExpressionValue::Variable(&CameraRotation, rotprop)
-				});
+			try
+			{
+				CallEvent(viewport->Actor(), EventName::PlayerCalcView, {
+					ExpressionValue::Variable(&CameraActor, objprop),
+					ExpressionValue::Variable(&CameraLocation, vecprop),
+					ExpressionValue::Variable(&CameraRotation, rotprop)
+					});
+			}
+			catch (const std::exception& e)
+			{
+				Frame::Resume();
+				Frame::ExceptionText.clear();
+				LogErrorToLogcat(std::string("Cutscene: PlayerCalcView script error: ") + e.what());
+			}
 			if (!CameraActor)
 			{
 				CameraActor = cameraSource ? cameraSource : viewport->Actor();
 				CameraLocation = CameraActor->Location();
 				CameraRotation = CameraActor->Rotation();
+			}
+			// PlayerCalcView may switch the camera actor, so recompute FOV after the event.
+			CameraFovAngle = (CameraActor && CameraActor->IsA("Pawn")) ? UObject::Cast<UPawn>(CameraActor)->FovAngle() : (viewport->Actor() ? viewport->Actor()->FovAngle() : CameraFovAngle);
+			static UActor* lastLoggedCamera = nullptr;
+			if (CameraActor != lastLoggedCamera)
+			{
+				LogMessage("Cutscene: PlayerCalcView camera current='" + CurrentMapLabel + "' actor='" +
+					(CameraActor ? UObject::GetUClassFullName(CameraActor).ToString() + "." + CameraActor->Name.ToString() : std::string("None")) +
+					"' fov=" + std::to_string(CameraFovAngle));
+				lastLoggedCamera = CameraActor;
 			}
 		}
 
@@ -341,7 +618,16 @@ void Engine::Run()
 #else
 		viewport->SetViewportRect(0, 0, engine->window->GetPixelWidth(), engine->window->GetPixelHeight());
 #endif
-		render->DrawGame(levelElapsed);
+		try
+		{
+			render->DrawGame(levelElapsed);
+		}
+		catch (const std::exception& e)
+		{
+			Frame::Resume();
+			Frame::ExceptionText.clear();
+			LogErrorToLogcat(std::string("ScoreBoard: DrawGame/PostRender script error: ") + e.what());
+		}
 
 		// Save the game if there is a request for it
 		if (SaveGameInfo.SaveGameSlot != DONT_SAVE_GAME)
@@ -367,46 +653,123 @@ void Engine::Run()
 			}
 		}
 
+		// Recovery after a script error in MissionTally/EndGame/ServerTravel: the
+		// script aborted before it set NextURL. Advance to the next campaign map.
+		if (pendingCampaignAdvance && TotalTime >= pendingCampaignAdvanceAt)
+		{
+			pendingCampaignAdvance = false;
+			if (LevelInfo && LevelInfo->NextURL().empty())
+			{
+				std::string next = GetNextCampaignMap(LevelInfo->URL.Map);
+				if (!next.empty())
+				{
+					UnrealURL nextUrl(LevelInfo->URL, UnrealURL(next));
+					nextUrl.Map = next;
+					LevelInfo->NextURL() = nextUrl.ToString();
+					LevelInfo->NextSwitchCountdown() = 0.0f;
+					LogMessage("Travel: recovery after " + pendingCampaignReason + " -> next map '" + next + "'");
+				}
+				else
+				{
+					LogErrorToLogcat("Travel: recovery failed, no next campaign map for '" + CurrentMapLabel + "'");
+				}
+			}
+		}
+
 		// Check if there is a new map to load
 		if (LevelInfo && !LevelInfo->NextURL().empty())
 		{
 			LevelInfo->NextSwitchCountdown() -= levelElapsed;
 			if (LevelInfo->NextSwitchCountdown() <= 0.0f)
 			{
-				// LoginPlayer only transfers travel actors when ClientTravelInfo.TravelType is
-				// TRAVEL_Relative, and TravelType is otherwise assigned only in ClientTravel. These
-				// NextURL routes never go through ClientTravel, so without setting it here they
-				// inherit whatever the last ClientTravel left behind (or TRAVEL_Absolute, the
-				// default) - which silently discarded the inventory the bNextItems branch exists
-				// specifically to carry. State the intent explicitly on each branch instead of
-				// depending on leftover state.
-				if (UnrealURL(LevelInfo->NextURL()).HasOption("restart"))
-				{
-					// Passes the level's own TravelInfo back in, so it means to preserve it.
-					ClientTravelInfo.TravelType = ETravelType::TRAVEL_Relative;
-					LoadMap(LevelInfo->URL, Level->TravelInfo);
-					LoginPlayer();
-				}
-				else if (LevelInfo->bNextItems())
+				const std::string rawNextURL = LevelInfo->NextURL();
+				const std::string currentMap = LevelInfo->URL.Map;
+				LogMessage("Travel: NextURL trigger current='" + currentMap + "' rawNextURL='" + rawNextURL +
+					"' countdown=" + std::to_string(LevelInfo->NextSwitchCountdown()));
+
+				UnrealURL rawUrl(rawNextURL);
+				if (rawUrl.HasOption("restart"))
 				{
 					ClientTravelInfo.TravelType = ETravelType::TRAVEL_Relative;
-					LoadMap(UnrealURL(LevelInfo->URL, LevelInfo->NextURL()), CreateTravelInfo(true));
-					LoginPlayer();
+					std::map<std::string, std::string> travel = Level ? Level->TravelInfo : std::map<std::string, std::string>{};
+					UnrealURL restartURL = LevelInfo->URL;
+					LevelInfo->NextURL().clear();
+					LogMessage("Travel: restart current='" + currentMap + "' fallback=reload_current");
+					TransitionToMap(restartURL, travel, "restart");
 				}
 				else
 				{
-					// Deliberately carries nothing - it passes no travel info at all.
-					ClientTravelInfo.TravelType = ETravelType::TRAVEL_Absolute;
-					LoadMap(UnrealURL(LevelInfo->URL, LevelInfo->NextURL()), {});
-					LoginPlayer();
+					// Merge options from both URLs so ?game=, ?nextmap=, ?difficulty= and
+					// player options survive the level change.
+					UnrealURL target(LevelInfo->URL, rawUrl);
+					std::string resolved = target.Map.empty() ? std::string() : packages->ResolveMapPath(target.Map);
+					const std::string currentKey = MapStemKey(currentMap);
+					const std::string targetKey = MapStemKey(target.Map);
+					const std::string campaignNext = GetNextCampaignMap(currentMap);
+					auto isNumberedMap = [](const std::string& key) {
+						if (key.size() <= 3 || key.compare(0, 3, "map") != 0) return false;
+						for (size_t i = 3; i < key.size(); i++)
+							if (key[i] < '0' || key[i] > '9') return false;
+						return true;
+					};
+					if (isNumberedMap(currentKey) && isNumberedMap(targetKey) && !campaignNext.empty() &&
+						targetKey != MapStemKey(campaignNext))
+					{
+						LogMessage("Travel: campaign order override current='" + currentMap + "' rawNextURL='" + rawNextURL +
+							"' rawTarget='" + target.Map + "' forcedNext='" + campaignNext + "'");
+						target.Map = campaignNext;
+						target.Portal.clear();
+						resolved = packages->ResolveMapPath(campaignNext);
+					}
+					bool repeatsCurrent = target.Map.empty() || MapStemKey(target.Map) == currentKey || resolved.empty();
+					if (repeatsCurrent)
+					{
+						std::string fallback = GetNextCampaignMap(currentMap);
+						LogMessage("Travel: repeating or missing target current='" + currentMap + "' rawNextURL='" + rawNextURL +
+							"' targetMap='" + target.Map + "' resolvedPath='" + resolved +
+							"' fallback=" + (fallback.empty() ? std::string("none") : ("campaign_next:'" + fallback + "'")));
+						if (!fallback.empty())
+						{
+							target.Map = fallback;
+							target.Portal.clear();
+							resolved = packages->ResolveMapPath(fallback);
+							LogMessage("Travel: campaign override current='" + currentMap + "' next='" + fallback + "' resolvedPath='" + resolved + "'");
+						}
+					}
+
+					const bool nextItems = LevelInfo->bNextItems();
+					LevelInfo->NextURL().clear();
+					if (!target.Map.empty() && !resolved.empty())
+					{
+						std::map<std::string, std::string> travel;
+						if (nextItems)
+						{
+							ClientTravelInfo.TravelType = ETravelType::TRAVEL_Relative;
+							travel = CreateTravelInfo(true);
+						}
+						else
+						{
+							ClientTravelInfo.TravelType = ETravelType::TRAVEL_Absolute;
+						}
+						LogMessage("Travel: advancing current='" + currentMap + "' next='" + target.Map +
+							"' options='" + target.GetOptions() + "' resolvedPath='" + resolved + "' nextItems=" + (nextItems ? "1" : "0"));
+						TransitionToMap(target, travel, "NextURL");
+					}
+					else
+					{
+						LogErrorToLogcat("Travel: no usable next map for current='" + currentMap + "' rawNextURL='" + rawNextURL + "' resolvedPath=''") ;
+					}
 				}
 			}
 		}
 
 		if (ClientTravelInfo.URL.HasOption("restart"))
 		{
-			LoadMap(LevelInfo->URL, Level->TravelInfo);
-			LoginPlayer();
+			LogMessage("Travel: ClientTravel restart current='" + CurrentMapLabel + "' fallback=reload_current");
+			UnrealURL restartURL = LevelInfo ? LevelInfo->URL : UnrealURL();
+			std::map<std::string, std::string> travel = Level ? Level->TravelInfo : std::map<std::string, std::string>{};
+			ClientTravelInfo.URL.Clear();
+			TransitionToMap(restartURL, travel, "ClientTravelRestart");
 		}
 
 		if (ClientTravelInfo.URL.HasOption("load"))
@@ -421,9 +784,10 @@ void Engine::Run()
 			// To do: need to do something about that travel type and transfering of items
 
 			UnrealURL url(ClientTravelInfo.URL);
-			LogMessage("Client travel to " + url.ToString());
-			LoadMap(url, CreateTravelInfo(ClientTravelInfo.TransferItems));
-			LoginPlayer();
+			LogMessage("Travel: ClientTravel pending current='" + CurrentMapLabel + "' url='" + url.ToString() +
+				"' resolvedPath='" + packages->ResolveMapPath(url.Map) + "'");
+			ClientTravelInfo.URL.Clear();
+			TransitionToMap(url, CreateTravelInfo(ClientTravelInfo.TransferItems), "ClientTravel");
 		}
 
 		if (ClientTravelInfo.TravelToEntryLevel)
@@ -477,8 +841,16 @@ void Engine::Run()
 
 void Engine::PlayAVI(const Array<std::string>& args)
 {
-	if (args.size() < 3)
+	{
+		std::string joined;
+		for (const auto& a : args) { if (!joined.empty()) joined += " "; joined += a; }
+		LogMessage("Cutscene: PlayAVI current='" + CurrentMapLabel + "' args=[" + joined + "]");
+	}
+	if (args.size() < 2)
+	{
+		LogMessage("Cutscene: PlayAVI skipped, too few arguments");
 		return;
+	}
 
 	// What did KHG request?
 	std::string buildup, breakdown, video;
@@ -509,12 +881,39 @@ void Engine::PlayAVI(const Array<std::string>& args)
 		// Load the videos
 
 		std::unique_ptr<VideoPlayer> buildupPlayer, videoPlayer, breakdownPlayer;
+		auto openMovie = [&](const std::string& requested) -> std::unique_ptr<VideoPlayer> {
+			if (requested.empty())
+				return nullptr;
+			std::string resolved = packages->GetVideoFilename(requested);
+			LogMessage("Cutscene: movie requested='" + requested + "' resolvedPath='" + resolved + "'");
+			if (resolved.empty())
+			{
+				LogErrorToLogcat("Cutscene: movie skipped, file not found: " + requested);
+				return nullptr;
+			}
+			try
+			{
+				return VideoPlayer::Create(resolved);
+			}
+			catch (const std::exception& e)
+			{
+				LogErrorToLogcat("Cutscene: movie open failed '" + resolved + "': " + e.what());
+				return nullptr;
+			}
+		};
 		if (!buildup.empty())
-			buildupPlayer = VideoPlayer::Create(packages->GetVideoFilename(buildup));
+			buildupPlayer = openMovie(buildup);
 		if (!video.empty())
-			videoPlayer = VideoPlayer::Create(packages->GetVideoFilename(video));
+			videoPlayer = openMovie(video);
 		if (!breakdown.empty())
-			breakdownPlayer = VideoPlayer::Create(packages->GetVideoFilename(breakdown));
+			breakdownPlayer = openMovie(breakdown);
+		if (!videoPlayer && !buildupPlayer && !breakdownPlayer)
+		{
+			LogErrorToLogcat("Cutscene: PlayAVI aborted, no playable movie files");
+			playingAvi = false;
+			CalcTimeElapsed();
+			return;
+		}
 
 		CalcTimeElapsed(); // Reset so load time doesn't affect playback
 
@@ -709,6 +1108,10 @@ void Engine::UpdateAudio()
 void Engine::ClientTravel(const std::string& newURL, ETravelType travelType, bool transferItems)
 {
 	UnrealURL url(newURL);
+	LogMessage("Travel: ClientTravel call current='" + CurrentMapLabel + "' rawURL='" + newURL +
+		"' parsedMap='" + url.Map + "' portal='" + url.Portal + "' options='" + url.GetOptions() +
+		"' travelType=" + std::to_string((int)travelType) + " transferItems=" + (transferItems ? "1" : "0") +
+		" resolvedPath='" + (url.Map.empty() ? std::string() : packages->ResolveMapPath(url.Map)) + "'");
 
 	// A remote server address (ip:port or host name) needs a LAN client.
 	if (!url.Host.empty() || url.Map.find(':') != std::string::npos || newURL.rfind("unreal://", 0) == 0)
@@ -718,10 +1121,11 @@ void Engine::ClientTravel(const std::string& newURL, ETravelType travelType, boo
 		return;
 	}
 
-	if (url.HasOption("entry"))
+		if (url.HasOption("entry"))
 	{
 		// Intro map travels to ?entry when escape is pressed.
 		// It wants EntryLevel to be active.
+		LogMessage("Travel: ClientTravel entry option current='" + CurrentMapLabel + "'");
 		ClientTravelInfo.TravelToEntryLevel = true;
 		return;
 	}
@@ -766,6 +1170,9 @@ void Engine::ClientTravel(const std::string& newURL, ETravelType travelType, boo
 
 	ClientTravelInfo.TravelType = travelType;
 	ClientTravelInfo.TransferItems = transferItems;
+	LogMessage("Travel: ClientTravel queued url='" + ClientTravelInfo.URL.ToString() +
+		"' map='" + ClientTravelInfo.URL.Map + "' options='" + ClientTravelInfo.URL.GetOptions() +
+		"' resolvedPath='" + packages->ResolveMapPath(ClientTravelInfo.URL.Map) + "'");
 }
 
 bool Engine::JoinLanServer(const std::string& address, const std::string& playerName)
@@ -831,10 +1238,14 @@ UnrealURL Engine::GetDefaultURL(const std::string& map)
 		teleporterTag = map.substr(tagPos + 1);
 		finalMapName = map.substr(0, tagPos);
 	}
-	if (map.find("." + packages->GetMapExtension()) == std::string::npos)
+	if (!IsMapExtensionText(finalMapName, packages->GetMapExtension()))
 		url.Map = finalMapName + "." + packages->GetMapExtension();
 	else
 		url.Map = finalMapName;
+	// Use the real file name from disk (correct letter case) when it exists.
+	std::string resolved = packages->ResolveMapPath(url.Map);
+	if (!resolved.empty())
+		url.Map = fs::path(resolved).filename().string();
 
 	if (!teleporterTag.empty())
 		url.Portal = teleporterTag;
@@ -886,6 +1297,16 @@ void Engine::LoadMap(const UnrealURL& url, const std::map<std::string, std::stri
 {
 	ClientTravelInfo.URL.Clear();
 
+	const std::string preResolved = packages->ResolveMapPath(url.Map);
+	LogMessage("MapLoad: begin current='" + CurrentMapLabel + "' requestedMap='" + url.Map +
+		"' resolvedPath='" + preResolved + "' options='" + url.GetOptions() + "'");
+	if (preResolved.empty())
+	{
+		std::string message = "MapLoad: map not found requested='" + url.Map + "' resolvedPath=''";
+		LogErrorToLogcat(message);
+		Exception::Throw(message);
+	}
+
 	if (Level)
 		CallEvent(console, EventName::NotifyLevelChange);
 
@@ -895,6 +1316,9 @@ void Engine::LoadMap(const UnrealURL& url, const std::map<std::string, std::stri
 	// Load map objects
 
 	LevelPackage = packages->LoadMap(url.Map);
+	CurrentMapLabel = LevelPackage->GetPackageName().ToString();
+	LogMessage("MapLoad: loaded current='" + CurrentMapLabel + "' requestedMap='" + url.Map +
+		"' resolvedPath='" + LevelPackage->GetPackageFilePath() + "' options='" + url.GetOptions() + "'");
 
 	GetLevelInfoObject();
 
@@ -1241,13 +1665,17 @@ void Engine::LoginPlayer()
 	CallEvent(pawn, EventName::TravelPreAccept);
 
 	Array<UObject*> acceptedObjects;
-	if (actorActuallySpawned && ClientTravelInfo.TravelType == ETravelType::TRAVEL_Relative)
+	if (actorActuallySpawned && ClientTravelInfo.TransferItems)
 	{
 		std::string playerName = url.GetOption("Name");
 		if (playerName.empty())
 			playerName = packages->GetIniValue("system", "URL", "Name");
+		if (playerName.empty() && !travelInfo.empty())
+			playerName = travelInfo.begin()->first;
 
 		auto it = travelInfo.find(playerName);
+		if (playerName.empty() && !travelInfo.empty())
+			it = travelInfo.begin();
 		if (!playerName.empty() && it != travelInfo.end())
 		{
 			acceptedObjects = ActorTravelInfo::Accept(pawn, it->second);
@@ -1478,30 +1906,17 @@ std::string Engine::ConsoleCommand(UObject* context, const std::string& commandl
 		if (LevelInfo)
 		{
 			std::string next = (args.size() == 2) ? args[1] : LevelInfo->NextURL();
-			if (next.empty())
+			if (next.empty() || (args.size() == 1 && MapStemKey(next) == MapStemKey(LevelInfo->URL.Map)))
 			{
-				// No NextURL on this level: pick the map that follows the
-				// current one in the sorted map list.
-				std::string current = fs::path(LevelInfo->URL.Map).stem().string();
-				std::vector<std::string> maps;
-				for (const std::string& map : packages->GetMaps())
-					maps.push_back(map);
-				std::sort(maps.begin(), maps.end());
-				bool useNext = false;
-				for (const auto& map : maps)
-				{
-					std::string mapname = fs::path(map).stem().string();
-					if (useNext) { next = mapname; break; }
-					if (StrTools::equals_ignore_case(mapname, current))
-						useNext = true;
-				}
-				if (next.empty() && !maps.empty())
-					next = fs::path(maps.front()).stem().string();
+				next = GetNextCampaignMap(LevelInfo->URL.Map);
 			}
 			if (!next.empty())
 			{
-				LogMessage("Skipping to next level: " + next);
-				LevelInfo->NextURL() = next;
+				UnrealURL nextUrl(LevelInfo->URL, UnrealURL(next));
+				nextUrl.Map = next;
+				LogMessage("Travel: nextlevel current='" + LevelInfo->URL.Map + "' next='" + next +
+					"' options='" + nextUrl.GetOptions() + "' resolvedPath='" + packages->ResolveMapPath(next) + "'");
+				LevelInfo->NextURL() = nextUrl.ToString();
 				LevelInfo->bNextItems() = true;
 				LevelInfo->NextSwitchCountdown() = 0.0f;
 			}
@@ -1571,7 +1986,14 @@ std::string Engine::ConsoleCommand(UObject* context, const std::string& commandl
 
 			if (StrTools::equals_ignore_case(mapname, url.Map))
 			{
-				LevelInfo->NextURL() = url.ToString();
+				// Keep the current URL options (?game=, ?nextmap=, player options)
+				// unless the command explicitly supplied a replacement.
+				UnrealURL merged(LevelInfo ? LevelInfo->URL : UnrealURL(), url);
+				merged.Map = mapname + "." + packages->GetMapExtension();
+				LevelInfo->NextURL() = merged.ToString();
+				LogMessage("Travel: SwitchLevel console current='" + (LevelInfo ? LevelInfo->URL.Map : std::string()) +
+					"' rawURL='" + maparg + "' targetURL='" + LevelInfo->NextURL() +
+					"' resolvedPath='" + packages->ResolveMapPath(merged.Map) + "'");
 				return {};
 			}
 		}
@@ -1757,6 +2179,13 @@ std::string Engine::ConsoleCommand(UObject* context, const std::string& commandl
 	else if (command == "playavi")
 	{
 		PlayAVI(args);
+		return {};
+	}
+	else if (command == "playbink")
+	{
+		// X-COM: Enforcer plays .bik cutscenes via playbink. The port has
+		// no Bink decoder, so skip the file but keep the game flowing.
+		LogMessage("Cutscene: playbink skipped (no Bink decoder): " + commandline);
 		return {};
 	}
 	else if (command == "flush")

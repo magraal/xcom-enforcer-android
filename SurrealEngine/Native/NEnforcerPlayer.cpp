@@ -2,6 +2,10 @@
 #include "NEnforcerPlayer.h"
 #include "VM/NativeFunc.h"
 #include "Packages/Engine/Actors/UActor.h"
+#include "Packages/Engine/Actors/Info/ULevelInfo.h"
+#include "Packages/Engine/Resources/Level/ULevel.h"
+#include "Packages/Engine/Resources/Level/UModel.h"
+#include "Packages/Core/UClass.h"
 #include "Utils/Logger.h"
 
 void NEnforcerPlayer::RegisterFunctions()
@@ -64,8 +68,18 @@ void NEnforcerPlayer::GetItemUpgradeCost(UObject* Self, int ItemID, int& ReturnV
 
 void NEnforcerPlayer::GetZone(UObject* Self, const vec3& InVector, UObject*& ReturnValue)
 {
-	// Nothing in the mission setup needs a zone yet. Return none.
+	// Return the zone that contains InVector. Some Enforcer script paths use
+	// this for cutscene/camera setup; returning None caused Accessed None
+	// script errors and aborted the whole function.
 	ReturnValue = nullptr;
+	UActor* actor = UObject::TryCast<UActor>(Self);
+	if (!actor || !actor->XLevel() || !actor->XLevel()->Model)
+		return;
+	PointRegion region = actor->XLevel()->Model->FindRegion(InVector, actor->Level());
+	if (region.Zone)
+		ReturnValue = static_cast<UObject*>(region.Zone);
+	else
+		ReturnValue = static_cast<UObject*>(actor->Level());
 }
 
 void NEnforcerPlayer::SetActorFreeze(UObject* Self, UObject* InActor, bool Freeze)
@@ -76,6 +90,10 @@ void NEnforcerPlayer::SetActorFreeze(UObject* Self, UObject* InActor, bool Freez
 	auto actor = UObject::TryCast<UActor>(InActor);
 	if (!actor)
 		return;
+
+	LogMessage(std::string("Cutscene: SetActorFreeze actor=") + actor->Name.ToString() +
+		" class=" + (actor->Class ? actor->Class->Name.ToString() : std::string("None")) +
+		" freeze=" + (Freeze ? "1" : "0"));
 
 	if (Freeze)
 	{
@@ -93,6 +111,11 @@ void NEnforcerPlayer::SetActorFreeze(UObject* Self, UObject* InActor, bool Freez
 
 void NEnforcerPlayer::SetupEnhancements(UObject* Self)
 {
-	// The original engine rebuilds the weapon and armor enhancements from the
-	// owned items here. Nothing is enhanced until the inventory code exists.
+	// Log once so a skipped Enforcer setup native is visible in Logcat.
+	static bool logged = false;
+	if (!logged)
+	{
+		logged = true;
+		LogMessage("Cutscene/Player: SetupEnhancements called (native setup skipped)");
+	}
 }

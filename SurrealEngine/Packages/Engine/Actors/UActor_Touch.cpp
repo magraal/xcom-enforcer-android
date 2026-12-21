@@ -1,6 +1,7 @@
 
 #include "Precomp.h"
 #include "UActor.h"
+#include "Packages/Core/UClass.h"
 #include "VM/ScriptCall.h"
 #include "Engine.h"
 #include "LanNet.h"
@@ -33,6 +34,18 @@ void UActor::Touch(UActor* actor)
 	// Do not run local touch scripts for those proxies.
 	if (engine->lanClient && (engine->lanClient->IsProxyActor(this) || engine->lanClient->IsProxyActor(actor)))
 		return;
+
+	// Log cutscene/level-exit trigger touches so Logcat shows which actor fired.
+	{
+		const std::string cls = Class ? Class->Name.ToString() : std::string("None");
+		if (cls.find("SpecialEvent") != std::string::npos || cls.find("Trigger") != std::string::npos ||
+			cls.find("Teleporter") != std::string::npos || cls.find("CutScene") != std::string::npos ||
+			cls.find("Interpolation") != std::string::npos || cls.find("LevelInfo") != std::string::npos)
+		{
+			LogMessage("Cutscene: trigger touch actor='" + cls + "." + Name.ToString() +
+				"' tag='" + Tag().ToString() + "' toucher='" + (actor && actor->Class ? actor->Class->Name.ToString() + "." + actor->Name.ToString() : std::string("None")) + "'");
+		}
+	}
 
 	if (engine->LaunchInfo.IsUnrealTournament_469())
 	{

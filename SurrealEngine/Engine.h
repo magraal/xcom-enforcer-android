@@ -78,6 +78,10 @@ public:
 	UnrealURL GetDefaultURL(const std::string& map);
 	void LoadEntryMap();
 	void LoadMap(const UnrealURL& url, const std::map<std::string, std::string>& travelInfo = {});
+	bool TransitionToMap(const UnrealURL& target, const std::map<std::string, std::string>& travelInfo, const std::string& source);
+	std::string GetNextCampaignMap(const std::string& currentMap) const;
+	void InitializeCanvasFonts();
+	void OnTravelScriptError(const std::string& functionName, const std::string& instanceName, const std::string& message);
 	void LoadFromSaveFile(const UnrealURL& url);
 	void SaveGameToSlot(int32_t slotNum, const std::string& saveDescription) const;
 	void UnloadMap();
@@ -237,6 +241,10 @@ private:
 	bool JoinLanServer(const std::string& address, const std::string& playerName);
 
 	bool loadingAsLanClient = false;
+	std::string CurrentMapLabel;
+	bool pendingCampaignAdvance = false;
+	double pendingCampaignAdvanceAt = 0.0;
+	std::string pendingCampaignReason;
 
 	void LogGamePackageSHA1Sums() const;
 	void GetLevelInfoObject();

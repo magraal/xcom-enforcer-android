@@ -69,6 +69,9 @@ public:
 	UClass* FindClass(const NameString& name);
 
 	std::string GetMapExtension() const { return mapExtension; }
+	// Find the real map file on disk with a case-insensitive name and
+	// extension match. Returns an empty string when no file exists.
+	std::string ResolveMapPath(const std::string& path);
 	std::string GetSaveExtension() const { return saveExtension; }
 
 	std::unique_ptr<IniFile> GetIniFile(NameString iniName);

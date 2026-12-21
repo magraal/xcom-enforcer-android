@@ -10,8 +10,13 @@
 #include "Engine.h"
 #include "Package/PackageManager.h"
 #include "Utils/AlignedAlloc.h"
+#include "Utils/File.h"
+#include "Packages/Core/UClass.h"
 #include "Commandlet/VM/DisassemblyCommandlet.h"
 #include <cassert>
+#include <chrono>
+#include <map>
+#include <cctype>
 
 std::function<void()> Frame::RunDebugger;
 Array<Breakpoint> Frame::Breakpoints;
@@ -307,6 +312,45 @@ std::string Frame::GetCallstack()
 	return result;
 }
 
+static bool IsTravelOrTallyFunction(const std::string& name)
+{
+	const std::string lower = [&]() {
+		std::string s = name;
+		for (char& c : s) c = (char)std::tolower((unsigned char)c);
+		return s;
+	}();
+	return lower.find("tally") != std::string::npos ||
+		lower.find("endgame") != std::string::npos ||
+		lower.find("endlevel") != std::string::npos ||
+		lower.find("servertravel") != std::string::npos ||
+		lower.find("clienttravel") != std::string::npos ||
+		lower.find("switchlevel") != std::string::npos ||
+		lower.find("processservertravel") != std::string::npos ||
+		lower.find("cutscene") != std::string::npos ||
+		lower.find("playmovie") != std::string::npos ||
+		lower.find("playavi") != std::string::npos;
+}
+
+static void LogSpecialFunction(UFunction* func, UObject* instance, bool enter)
+{
+	if (!func || !instance)
+		return;
+	const std::string name = func->Name.ToString();
+	if (!IsTravelOrTallyFunction(name))
+		return;
+	// Throttle repeated per-frame calls (for example a cutscene camera event).
+	static std::map<std::string, double> lastLog;
+	const std::string key = std::string(enter ? "in:" : "out:") + name + ":" + instance->Name.ToString();
+	double now = (double)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() / 1000.0;
+	auto it = lastLog.find(key);
+	if (it != lastLog.end() && now - it->second < 0.5)
+		return;
+	lastLog[key] = now;
+	LogMessage(std::string("Travel/TallyHook: ") + (enter ? "enter " : "exit ") + name +
+		" instance=" + instance->Name.ToString() +
+		" class=" + (instance->Class ? instance->Class->Name.ToString() : std::string("None")));
+}
+
 ExpressionValue Frame::Call(UFunction* func, UObject* instance, const ArrayView<ExpressionValue>& args)
 {
 	TraceCall(func, instance, args);
@@ -322,6 +366,7 @@ ExpressionValue Frame::Call(UFunction* func, UObject* instance, const ArrayView<
 	}
 	else
 	{
+		LogSpecialFunction(func, instance, true);
 		Frame frame(instance, func, 0, false);
 
 		// Store args in function frame local variables
@@ -345,8 +390,35 @@ ExpressionValue Frame::Call(UFunction* func, UObject* instance, const ArrayView<
 			}
 		}
 
-		// Run the function
-		ExpressionValue result = frame.Run().Value;
+		// Run the function. Script errors must not stop the whole app: log them
+		// and return a default value so map travel and tally cleanup can continue.
+		ExpressionValue result;
+		try
+		{
+			result = frame.Run().Value;
+		}
+		catch (const std::exception& e)
+		{
+			Frame::Resume();
+			Frame::ExceptionText.clear();
+			const std::string funcName = func->Name.ToString();
+			const std::string instanceName = instance ? instance->Name.ToString() : std::string("None");
+			LogErrorToLogcat("ScriptError: function=" + funcName + " instance=" + instanceName + " error=" + e.what());
+			if (engine && IsTravelOrTallyFunction(funcName))
+				engine->OnTravelScriptError(funcName, instanceName, e.what());
+			LogSpecialFunction(func, instance, false);
+			UProperty* returnProp = nullptr;
+			for (UProperty* prop : func->Properties)
+			{
+				if (AllFlags(prop->PropFlags, PropertyFlags::ReturnParm))
+				{
+					returnProp = prop;
+					break;
+				}
+			}
+			return returnProp ? ExpressionValue::DefaultValue(returnProp) : ExpressionValue::NothingValue();
+		}
+		LogSpecialFunction(func, instance, false);
 
 		// Load the result from the frame local result variable
 		result.Load();

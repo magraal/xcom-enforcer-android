@@ -4,6 +4,8 @@
 #include "VisibleMesh.h"
 #include "RenderDevice/RenderDevice.h"
 #include "Packages/Engine/Actors/Pawn/UPlayerPawn.h"
+#include "Packages/Engine/Actors/Info/UGameInfo.h"
+#include "Packages/Engine/Actors/Info/ULevelInfo.h"
 #include "Packages/Engine/Actors/Inventory/UWeapon.h"
 #include "Packages/Engine/UViewport.h"
 #include "Packages/Engine/UCanvas.h"
@@ -25,13 +27,22 @@
 #include "GameWindow.h"
 #include "VM/ScriptCall.h"
 #include "Engine.h"
+#include <chrono>
 
 void RenderSubsystem::ResetCanvas()
 {
 	// Scale the UI so it matches what you saw on a 1024x768 CRT monitor for Unreal and other older games.
 	// Assume 1280x960 for UT and newer.
 	int vertResolution = engine->LaunchInfo.ue1Version < 400 ? 768 : 960;
-	Canvas.uiscale = std::max((engine->viewport->ViewportHeight() + vertResolution / 2) / vertResolution, 1);
+#ifdef __ANDROID__
+	// Enforcer HUD, tally and scoreboard were designed for a small 4:3
+	// viewport. On a phone use a virtual height near 540 so text and rows
+	// fit the landscape screen and remain readable.
+	if (engine->LaunchInfo.IsXComEnforcer())
+		Canvas.uiscale = std::max((engine->viewport->ViewportHeight() + 270) / 540, 1);
+	else
+#endif
+		Canvas.uiscale = std::max((engine->viewport->ViewportHeight() + vertResolution / 2) / vertResolution, 1);
 
 	SceneNode frame;
 	Canvas.Frame.XB = 0;
@@ -76,6 +87,23 @@ void RenderSubsystem::ResetCanvas()
 	//engine->viewport->WindowsMouseX() = 10.0f;
 	//engine->viewport->WindowsMouseY() = 200.0f;
 	CallEvent(engine->canvas, EventName::Reset);
+
+	// Log the layout once when a tally/transition is active so Logcat shows
+	// the actual Canvas size and fonts used for the scoreboard.
+	if (engine->LevelInfo && (!engine->LevelInfo->NextURL().empty() || (engine->GameInfo && engine->GameInfo->bGameEnded())))
+	{
+		static double lastLog = -100.0;
+		double now = (double)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count() / 1000.0;
+		if (now - lastLog > 1.0)
+		{
+			lastLog = now;
+			LogMessage("ScoreBoard: Canvas layout viewport=" + std::to_string(engine->viewport->ViewportWidth()) + "x" + std::to_string(engine->viewport->ViewportHeight()) +
+				" clip=" + std::to_string(sizeX) + "x" + std::to_string(sizeY) + " uiscale=" + std::to_string(Canvas.uiscale) +
+				" Font=" + (engine->canvas->Font() ? engine->canvas->Font()->Name.ToString() : std::string("None")) +
+				" SmallFont=" + (engine->canvas->SmallFont() ? engine->canvas->SmallFont()->Name.ToString() : std::string("None")) +
+				" ClipX=" + std::to_string(engine->canvas->ClipX()) + " ClipY=" + std::to_string(engine->canvas->ClipY()));
+		}
+	}
 }
 
 void RenderSubsystem::PreRender()
@@ -268,6 +296,12 @@ Array<std::string> RenderSubsystem::FindTextBlocks(const std::string& text)
 
 void RenderSubsystem::DrawTextBlockRange(float x, float y, const Array<std::string>& textBlocks, size_t start, size_t end, UFont* font, vec4 color, uint32_t polyflags, float spaceX)
 {
+	if (!font)
+	{
+		static bool logged = false;
+		if (!logged) { logged = true; LogMessage("ScoreBoard: DrawTextBlockRange skipped, font is null"); }
+		return;
+	}
 	for (size_t i = start; i < end; i++)
 	{
 		for (char c : textBlocks[i])
@@ -315,6 +349,12 @@ void RenderSubsystem::DrawTextBlockRange(float x, float y, const Array<std::stri
 
 void RenderSubsystem::DrawText(UFont* font, vec4 color, float orgX, float orgY, float& curX, float& curY, float& curXL, float& curYL, bool newlineAtEnd, const std::string& text, uint32_t polyflags, bool center, float spaceX, float spaceY, float clipX, float clipY, bool noDraw)
 {
+	if (!font)
+	{
+		static bool logged = false;
+		if (!logged) { logged = true; LogMessage("ScoreBoard: RenderSubsystem.DrawText skipped, font is null, text: " + text); }
+		return;
+	}
 	float totalWidth = 0.0f;
 	float totalHeight = 0.0f;
 
@@ -408,7 +448,15 @@ void RenderSubsystem::DrawText(UFont* font, vec4 color, float orgX, float orgY, 
 
 void RenderSubsystem::DrawTextClipped(UFont* font, vec4 color, float orgX, float orgY, float curX, float curY, const std::string& text, uint32_t polyflags, bool checkHotKey, float clipX, float clipY, bool center)
 {
+	if (!font)
+	{
+		static bool logged = false;
+		if (!logged) { logged = true; LogMessage("ScoreBoard: DrawTextClipped skipped, font is null, text: " + text); }
+		return;
+	}
 	FontGlyph uglyph = font->GetGlyph('_');
+	if (!uglyph.Texture)
+		uglyph = font->GetGlyph(' ');
 	int uwidth = uglyph.USize;
 	int uheight = uglyph.VSize;
 	float uStartU = (float)uglyph.StartU;
@@ -557,6 +605,8 @@ void RenderSubsystem::DrawTile(TextureInfo& Info, float X, float Y, float XL, fl
 
 vec2 RenderSubsystem::GetTextSize(UFont* font, const std::string& text, float spaceX, float spaceY)
 {
+	if (!font)
+		return { 0.0f, 0.0f };
 	float x = 0.0f;
 	float y = 0.0f;
 	for (char c : text)

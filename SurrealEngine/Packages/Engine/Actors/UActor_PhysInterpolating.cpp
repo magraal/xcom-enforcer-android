@@ -23,9 +23,33 @@ void UActor::TickInterpolating(float elapsed)
 			break;
 
 		UInterpolationPoint* target = UObject::Cast<UInterpolationPoint>(Target());
-		UInterpolationPoint* next = target ? target->Next() : nullptr;
-		if (!target || !next)
+		if (!target)
+		{
+			if (bInterpolating())
+			{
+				LogMessage("Cutscene: interpolation stop, no target point on " + Name.ToString());
+				bInterpolating() = false;
+			}
 			break;
+		}
+		UInterpolationPoint* next = target->Next();
+		if (!next || target->bEndOfPath())
+		{
+			// The path has no next point, or this is marked as the end of the
+			// path. Stop interpolating here so scripted FinishInterpolation /
+			// cutscene handlers do not wait forever.
+			LogMessage("Cutscene: interpolation end on " + Name.ToString() +
+				" point='" + (target->Tag().IsNone() ? target->Name.ToString() : target->Tag().ToString()) +
+				" bEndOfPath=" + (target->bEndOfPath() ? "1" : "0") + " next=None");
+			PhysAlpha() = 1.0f;
+			Target() = nullptr;
+			bInterpolating() = false;
+			if (Physics() == PHYS_Interpolating)
+				SetPhysics(PHYS_None);
+			CallEvent(target, EventName::InterpolateEnd, { ExpressionValue::ObjectValue(this) });
+			CallEvent(this, EventName::InterpolateEnd, { ExpressionValue::ObjectValue(target) });
+			break;
+		}
 
 		float physAlpha = PhysAlpha();
 
@@ -94,6 +118,7 @@ void UActor::TickInterpolating(float elapsed)
 
 		if (interpolateStart)
 		{
+			LogMessage("Cutscene: interpolation point start on " + Name.ToString() + " point=" + target->Name.ToString());
 			CallEvent(target, EventName::InterpolateEnd, { ExpressionValue::ObjectValue(this) });
 			CallEvent(this, EventName::InterpolateEnd, { ExpressionValue::ObjectValue(target) });
 
@@ -109,6 +134,7 @@ void UActor::TickInterpolating(float elapsed)
 		}
 		else if (interpolateEnd)
 		{
+			LogMessage("Cutscene: interpolation point end on " + Name.ToString() + " point=" + target->Name.ToString());
 			CallEvent(target, EventName::InterpolateEnd, { ExpressionValue::ObjectValue(this) });
 			CallEvent(this, EventName::InterpolateEnd, { ExpressionValue::ObjectValue(target) });
 
@@ -121,6 +147,13 @@ void UActor::TickInterpolating(float elapsed)
 
 			Target() = target;
 			PhysAlpha() = 0.0f;
+			if (!target || target->bEndOfPath())
+			{
+				LogMessage("Cutscene: interpolation path finished on " + Name.ToString());
+				bInterpolating() = false;
+				if (Physics() == PHYS_Interpolating)
+					SetPhysics(PHYS_None);
+			}
 		}
 	}
 
