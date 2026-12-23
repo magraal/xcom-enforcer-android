@@ -416,7 +416,7 @@ bool LanServer::Start(int port)
 
 	if (bind(s, (sockaddr*)&addr, sizeof(addr)) == -1 || listen(s, 8) != 0)
 	{
-		LogMessage("LAN server: could not listen on TCP port " + std::to_string(Port));
+		LogMessage("LAN server: could not listen on TCP port " + std::to_string(Port) + " (errno " + std::to_string(errno) + ")");
 		CloseNetSocket(s);
 		return false;
 	}
@@ -968,9 +968,10 @@ bool LanClient::Connect(const std::string& host, int port, const std::string& na
 	}
 	if (!WouldBlock())
 	{
+		int err = errno;
 		CloseNetSocket(s);
 		lastError = "connect failed to " + hostName + ":" + std::to_string(hostPort);
-		LogMessage("LAN client: " + lastError);
+		LogMessage("LAN client: " + lastError + " (errno " + std::to_string(err) + ")");
 		state = State::Disconnected;
 		return false;
 	}
@@ -1003,8 +1004,8 @@ bool LanClient::CheckConnect()
 	getsockopt((NetSocket)sock, SOL_SOCKET, SO_ERROR, (char*)&error, &len);
 	if (error != 0)
 	{
-		lastError = "connection refused";
-		LogMessage("LAN client: connection to " + hostName + ":" + std::to_string(hostPort) + " failed");
+		lastError = "connection failed";
+		LogMessage("LAN client: connection to " + hostName + ":" + std::to_string(hostPort) + " failed (errno " + std::to_string(error) + ")");
 		Disconnect();
 		return false;
 	}

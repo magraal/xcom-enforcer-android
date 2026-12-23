@@ -78,6 +78,7 @@ int LanDiscovery::OpenSocket(int port)
 
 	if (bind(sock, (const sockaddr*)&addr, sizeof(addr)) == -1)
 	{
+		LogMessage("LAN discovery: could not bind UDP port " + std::to_string(port) + " (errno " + std::to_string(errno) + ")");
 		closesocket(sock);
 		return -1;
 	}

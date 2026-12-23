@@ -1113,10 +1113,16 @@ void Engine::ClientTravel(const std::string& newURL, ETravelType travelType, boo
 		"' travelType=" + std::to_string((int)travelType) + " transferItems=" + (transferItems ? "1" : "0") +
 		" resolvedPath='" + (url.Map.empty() ? std::string() : packages->ResolveMapPath(url.Map)) + "'");
 
-	// A remote server address (ip:port or host name) needs a LAN client.
-	if (!url.Host.empty() || url.Map.find(':') != std::string::npos || newURL.rfind("unreal://", 0) == 0)
+	// A remote server address (ip:port, host name, or scheme://host) needs a LAN client.
+	const bool hasScheme = newURL.find("://") != std::string::npos;
+	if (!url.Host.empty() || url.Map.find(':') != std::string::npos || newURL.rfind("unreal://", 0) == 0 || hasScheme)
 	{
 		std::string address = !url.Host.empty() ? (url.Host + ":" + std::to_string(url.Port)) : url.Map;
+		// Strip any scheme (unreal://, xcomenforcer://, ...) so JoinLanServer
+		// receives a plain host:port string.
+		size_t schemePos = address.find("://");
+		if (schemePos != std::string::npos)
+			address = address.substr(schemePos + 3);
 		JoinLanServer(address, url.GetOption("Name"));
 		return;
 	}
@@ -1180,8 +1186,10 @@ bool Engine::JoinLanServer(const std::string& address, const std::string& player
 	std::string s = address;
 	while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.erase(s.begin());
 	while (!s.empty() && (s.back() == ' ' || s.back() == '\t')) s.pop_back();
-	if (s.rfind("unreal://", 0) == 0)
-		s = s.substr(9);
+	// Strip any scheme prefix (unreal://, xcomenforcer://, XCOMENFORCER://, ...).
+	size_t schemePos = s.find("://");
+	if (schemePos != std::string::npos)
+		s = s.substr(schemePos + 3);
 	size_t q = s.find('?');
 	if (q != std::string::npos)
 		s = s.substr(0, q);

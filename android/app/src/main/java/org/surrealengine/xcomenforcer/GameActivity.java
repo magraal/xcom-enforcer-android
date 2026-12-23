@@ -97,6 +97,7 @@ public class GameActivity extends SDLActivity {
     private boolean holdGameStart;
 
     private WifiManager.MulticastLock multicastLock;
+    private WifiManager.WifiLock wifiLock;
 
     // The log text that the Save log button writes to a file.
     private String pendingLogToSave = "";
@@ -227,6 +228,9 @@ public class GameActivity extends SDLActivity {
                 multicastLock = wm.createMulticastLock("xcomenforcer");
                 multicastLock.setReferenceCounted(false);
                 multicastLock.acquire();
+                wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "xcomenforcer");
+                wifiLock.setReferenceCounted(false);
+                wifiLock.acquire();
             }
         } catch (Throwable ignored) { }
         // Remove the old external master server preferences.
@@ -392,9 +396,12 @@ public class GameActivity extends SDLActivity {
                 if (wm != null) {
                     multicastLock = wm.createMulticastLock("xcomenforcer");
                     multicastLock.setReferenceCounted(false);
+                    wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "xcomenforcer");
+                    wifiLock.setReferenceCounted(false);
                 }
             }
             if (multicastLock != null && !multicastLock.isHeld()) multicastLock.acquire();
+            if (wifiLock != null && !wifiLock.isHeld()) wifiLock.acquire();
         } catch (Throwable ignored) { }
     }
 
@@ -402,6 +409,9 @@ public class GameActivity extends SDLActivity {
         try {
             if (multicastLock != null && multicastLock.isHeld()) {
                 multicastLock.release();
+            }
+            if (wifiLock != null && wifiLock.isHeld()) {
+                wifiLock.release();
             }
         } catch (Throwable ignored) { }
     }
@@ -625,8 +635,10 @@ public class GameActivity extends SDLActivity {
         StringBuilder out = new StringBuilder();
         boolean inUplink = false;
         boolean inUBrowserAll = false;
+        boolean inUBrowserLan = false;
         boolean sawUBrowserAll = false;
         boolean wroteLanFactory = false;
+        boolean sawServerBeaconPort = false;
 
         for (int i = 0; i < lines.length; i++) {
             String line = lines[i];
@@ -634,7 +646,13 @@ public class GameActivity extends SDLActivity {
             String low = t.toLowerCase(java.util.Locale.ROOT);
 
             if (t.startsWith("[") && t.endsWith("]") && t.length() >= 2) {
+                // Leaving a UBrowserLAN section: make sure it has a beacon port.
+                if (inUBrowserLan && !sawServerBeaconPort) {
+                    out.append("ServerBeaconPort=7777\n");
+                }
                 inUBrowserAll = false;
+                inUBrowserLan = false;
+                sawServerBeaconPort = false;
                 String section = t.substring(1, t.length() - 1).trim();
                 inUplink = section.equalsIgnoreCase("IpServer.UdpServerUplink")
                         || section.equalsIgnoreCase("IPServer.UdpServerUplink");
@@ -646,12 +664,18 @@ public class GameActivity extends SDLActivity {
                         wroteLanFactory = true;
                         out.append("ListFactories[0]=UBrowser.UBrowserLocalFact,BeaconProduct=xcomenforcer\n");
                     }
+                    if (section.equalsIgnoreCase("UBrowserLAN")) {
+                        inUBrowserLan = true;
+                    }
                 }
                 continue;
             }
             if (inUplink) {
                 // Drop the whole external uplink section.
                 continue;
+            }
+            if (inUBrowserLan && low.startsWith("serverbeaconport")) {
+                sawServerBeaconPort = true;
             }
             if (inUBrowserAll && low.startsWith("listfactories[")) {
                 // Replace every master server factory with a local LAN factory.
@@ -676,11 +700,16 @@ public class GameActivity extends SDLActivity {
             out.append("bHidden=True\n");
         }
 
+        if (inUBrowserLan && !sawServerBeaconPort) {
+            out.append("ServerBeaconPort=7777\n");
+        }
+
         // Make sure the LAN tab keeps its local beacon factory.
         String result = out.toString();
         if (!result.toLowerCase(java.util.Locale.ROOT).contains("[ubrowserlan]")) {
             result = result.trim() + "\n\n[UBrowserLAN]\n"
                     + "ListFactories[0]=UBrowser.UBrowserLocalFact,BeaconProduct=xcomenforcer\n"
+                    + "ServerBeaconPort=7777\n"
                     + "URLAppend=?LAN\nAutoRefreshTime=10\nbNoAutoSort=True\n";
         }
         return result;

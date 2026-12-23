@@ -55,6 +55,12 @@ UUdpLink::UUdpLink(NameString name, UClass* base, ObjectFlags flags) : UInternet
 		int nonblocking = 1;
 		ioctl(handle, FIONBIO, &nonblocking);
 #endif
+		// Allow broadcast discovery packets (LAN beacon) on this socket even
+		// before BindPort is called.
+		int broadcast = 1;
+		setsockopt(handle, SOL_SOCKET, SO_BROADCAST, (const char*)&broadcast, sizeof(broadcast));
+		int reuse = 1;
+		setsockopt(handle, SOL_SOCKET, SO_REUSEADDR, (const char*)&reuse, sizeof(reuse));
 	}
 }
 
@@ -120,10 +126,14 @@ void UUdpLink::Tick(float elapsed)
 	}
 }
 
-int UUdpLink::BindPort(int Port, bool bUseNextAvailable)
+	int UUdpLink::BindPort(int Port, bool bUseNextAvailable)
 {
 	if (handle == invalid_socket_value)
 		return 0;
+	// Default the broadcast address to the limited broadcast address so LAN
+	// discovery works even when the package default is zero.
+	if (BroadcastAddr() == 0)
+		BroadcastAddr() = -1;
 	if (Port <= 0 || Port > 65535)
 		Port = 7777;
 
